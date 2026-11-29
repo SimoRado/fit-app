@@ -1,4 +1,8 @@
-import { ANDROID_TEST_INTERSTITIAL } from './adUnit';
+import { ANDROID_TEST_INTERSTITIAL, IOS_TEST_INTERSTITIAL } from './adUnit';
+
+export function isOfficialTestInterstitial(unitId: string | null | undefined) {
+  return unitId === ANDROID_TEST_INTERSTITIAL || unitId === IOS_TEST_INTERSTITIAL;
+}
 
 export type AdTestingBuildSignals = {
   debugBuild: boolean;
@@ -22,7 +26,7 @@ export function umpDebugEeaDeviceId(options: {
   deviceId: string | undefined;
 }): string | undefined {
   return options.debugBuild && options.testingEnabled &&
-    options.activeUnit === ANDROID_TEST_INTERSTITIAL &&
+    isOfficialTestInterstitial(options.activeUnit) &&
     options.enabled === 'true' && /^[A-Fa-f0-9]{32}$/.test(options.deviceId ?? '')
     ? options.deviceId : undefined;
 }
@@ -36,7 +40,7 @@ export function canUseManualTestInterstitial(options: {
   foreground: boolean;
 }): boolean {
   return options.testingEnabled &&
-    options.requestedUnit === 'ca-app-pub-3940256099942544/1033173712' &&
+    isOfficialTestInterstitial(options.requestedUnit) &&
     options.activeUnit === options.requestedUnit &&
     options.consentPermitsRequests &&
     options.entitlement === 'free' &&

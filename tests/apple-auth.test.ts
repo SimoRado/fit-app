@@ -24,16 +24,17 @@ describe('Clerk Apple authentication readiness', () => {
     }
   });
   it('uses native Apple auth only on configured iOS native builds', () => {
-    const options = { platform: 'ios', runtime: 'development-client' as const, nativeEnabled: true, browserEnabled: false, systemAvailable: true };
+    const options = { platform: 'ios', runtime: 'development-client' as const, nativeEnabled: true, deletionRevocationVerified: true, browserEnabled: false, systemAvailable: true };
     expect(appleAuthMode(options)).toBe('native');
     expect(appleAuthMode({ ...options, runtime: 'standalone' })).toBe('native');
     expect(appleAuthMode({ ...options, runtime: 'expo-go' })).toBeNull();
     expect(appleAuthMode({ ...options, nativeEnabled: false })).toBeNull();
+    expect(appleAuthMode({ ...options, deletionRevocationVerified: false })).toBeNull();
     expect(appleAuthMode({ ...options, systemAvailable: false })).toBeNull();
   });
 
   it('uses Clerk browser OAuth only on configured Android native builds', () => {
-    const options = { platform: 'android', runtime: 'development-client' as const, nativeEnabled: false, browserEnabled: true, systemAvailable: false };
+    const options = { platform: 'android', runtime: 'development-client' as const, nativeEnabled: false, deletionRevocationVerified: false, browserEnabled: true, systemAvailable: false };
     expect(appleAuthMode(options)).toBe('browser');
     expect(appleAuthMode({ ...options, runtime: 'standalone' })).toBe('browser');
     expect(appleAuthMode({ ...options, browserEnabled: false })).toBeNull();
@@ -51,7 +52,8 @@ describe('Clerk Apple authentication readiness', () => {
   it('reads the Expo public flag statically and reports only safe Apple availability fields', () => {
     const socialAuth = readFileSync(join(process.cwd(), 'src/ui/SocialAuth.tsx'), 'utf8');
     expect(socialAuth).toContain("process.env.EXPO_PUBLIC_CLERK_APPLE_ANDROID_OAUTH_ENABLED === 'true'");
-    expect(socialAuth).toContain("authDiagnostic('availability', { platform: Platform.OS, runtime: runtime.kind, androidFlag: appleBrowserConfigured, iosFlag: appleNativeConfigured, button: applePresentation ?? 'hidden', reason: appleReason }, 'APPLE')");
+    expect(socialAuth).toContain("process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED === 'true'");
+    expect(socialAuth).toContain("iosDeletionRevocationVerified: appleDeletionRevocationVerified");
   });
 
   it('uses the installed SSO strategy and registered callback without changing Google', () => {
@@ -66,10 +68,13 @@ describe('Clerk Apple authentication readiness', () => {
   });
 
   it('explains unavailable setup and hides transient iOS availability checks', () => {
-    expect(appleAuthUnavailableMessage({ platform: 'ios', runtime: 'native-build', nativeEnabled: true, browserEnabled: false, systemAvailable: false, availabilityChecked: false })).toBeNull();
-    expect(appleAuthUnavailableMessage({ platform: 'ios', runtime: 'native-build', nativeEnabled: false, browserEnabled: false, systemAvailable: false, availabilityChecked: true })).toMatch(/not configured/);
-    expect(appleAuthUnavailableMessage({ platform: 'android', runtime: 'native-build', nativeEnabled: false, browserEnabled: false, systemAvailable: false, availabilityChecked: true })).toMatch(/not configured/);
-    expect(appleAuthUnavailableMessage({ platform: 'android', runtime: 'expo-go', nativeEnabled: false, browserEnabled: false, systemAvailable: false, availabilityChecked: true })).toMatch(/native build/);
+    const configuredIos = { platform: 'ios', runtime: 'native-build' as const, nativeEnabled: true, deletionRevocationVerified: true, browserEnabled: false, systemAvailable: false };
+    expect(appleAuthUnavailableMessage({ ...configuredIos, availabilityChecked: false })).toBeNull();
+    expect(appleAuthUnavailableMessage({ ...configuredIos, deletionRevocationVerified: false, availabilityChecked: true })).toMatch(/account-deletion safeguards/);
+    expect(appleAvailabilityReason({ ...configuredIos, deletionRevocationVerified: false, availabilityChecked: true })).toBe('ios-deletion-revocation-unverified');
+    expect(appleAuthUnavailableMessage({ ...configuredIos, nativeEnabled: false, availabilityChecked: true })).toMatch(/not configured/);
+    expect(appleAuthUnavailableMessage({ platform: 'android', runtime: 'native-build', nativeEnabled: false, deletionRevocationVerified: false, browserEnabled: false, systemAvailable: false, availabilityChecked: true })).toMatch(/not configured/);
+    expect(appleAuthUnavailableMessage({ platform: 'android', runtime: 'expo-go', nativeEnabled: false, deletionRevocationVerified: false, browserEnabled: false, systemAvailable: false, availabilityChecked: true })).toMatch(/native build/);
   });
 
   it('handles browser cancellation and incomplete returns without exposing error details', () => {

@@ -26,7 +26,7 @@ export type Plan = {
   kind: PlanKind;
   packageId: string;
   product: PlanProduct;
-  /** Billing amount for the full period, e.g. "$59.99". */
+  /** Billing amount for the full period, e.g. "$69.99". */
   billed: string;
   /** Per-month amount: the store's own value when it provides one. */
   perMonth: string;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyExpoRuntime } from '../src/core/runtimeClassification';
 import { adEligibility } from '../src/services/adEligibility';
 import { canUseAdMobNative } from '../src/services/adRuntime';
-import { androidInterstitialUnit, ANDROID_TEST_INTERSTITIAL } from '../src/services/adUnit';
+import { androidInterstitialUnit, interstitialUnit, ANDROID_TEST_INTERSTITIAL, IOS_TEST_INTERSTITIAL } from '../src/services/adUnit';
 import { InterstitialManager, nextAllowedAt, privacyOptionsAvailable, type AdEvent, type AdsAdapter, type ConsentResult, type InterstitialHandle } from '../src/services/interstitialManager';
 import { adultAdEligible } from '../src/services/adAgeEligibility';
 
@@ -28,9 +28,10 @@ class FakeAd implements InterstitialHandle {
   destroy() { this.destroyed = true; this.listeners.clear(); }
 }
 
-function harness(options: { consent?: ConsentResult; cached?: ConsentResult; native?: boolean; initialCap?: number[] } = {}) {
+function harness(options: { consent?: ConsentResult; cached?: ConsentResult; native?: boolean; initialCap?: number[]; unitId?: string; internalTesting?: boolean } = {}) {
   let stored = JSON.stringify(options.initialCap ?? []);
   const ads: FakeAd[] = [];
+  const units: string[] = [];
   const writes: string[] = [];
   const logs: string[] = [];
   const initialize = vi.fn(async () => undefined);
@@ -39,15 +40,16 @@ function harness(options: { consent?: ConsentResult; cached?: ConsentResult; nat
     cachedConsent: vi.fn(async () => options.cached ?? permitted),
     privacyOptions: vi.fn(async () => permitted),
     initialize,
-    createInterstitial: () => { const ad = new FakeAd(); ads.push(ad); return ad; },
+    createInterstitial: unitId => { const ad = new FakeAd(); units.push(unitId); ads.push(ad); return ad; },
   };
   const storage = {
     getItem: vi.fn(async () => stored),
     setItem: vi.fn(async (_key: string, value: string) => { stored = value; writes.push(value); }),
   };
-  const manager = new InterstitialManager(storage, async () => options.native === false ? null : adapter, 'test-unit', Date.now, 0, event => logs.push(event));
+  const unitId = options.unitId ?? 'test-unit';
+  const manager = new InterstitialManager(storage, async () => options.native === false ? null : adapter, unitId, Date.now, 0, event => logs.push(event), options.internalTesting ? { internalTestingEnabled: true, testUnitId: unitId } : {});
   const advance = async (milliseconds: number) => { await vi.advanceTimersByTimeAsync(milliseconds); };
-  return { manager, ads, writes, logs, storage, adapter, initialize, advance, getStored: () => stored };
+  return { manager, ads, units, writes, logs, storage, adapter, initialize, advance, getStored: () => stored };
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(0); });
@@ -78,6 +80,16 @@ describe('AdMob runtime and entitlement gates', () => {
     expect(androidInterstitialUnit(live, false, true, false)).toBe(ANDROID_TEST_INTERSTITIAL);
     expect(androidInterstitialUnit(live, false, true, true)).toBe(live);
     expect(androidInterstitialUnit(undefined, false, true, true)).toBeNull();
+    expect(interstitialUnit('ios', live, true, true, true)).toBe(IOS_TEST_INTERSTITIAL);
+    expect(interstitialUnit('ios', live, false, true, true)).toBe(live);
+  });
+  it('permits the official iOS test interstitial in an internal build', async () => {
+    const h = harness({ unitId: IOS_TEST_INTERSTITIAL, internalTesting: true });
+    h.manager.setContext(freeScreen);
+    await h.advance(0);
+    expect(h.manager.getDiagnostics()).toMatchObject({ testUnitActive: true, testControlsEnabled: true });
+    expect(await h.manager.loadTestInterstitial()).toBe(true);
+    expect(h.units).toEqual([IOS_TEST_INTERSTITIAL]);
   });
   it('supports native development and standalone builds only when AdMob modules exist', () => {
     const go = classifyExpoRuntime({ appOwnership: 'expo', executionEnvironment: 'storeClient', hasExpoGoConfig: true });
@@ -87,7 +99,7 @@ describe('AdMob runtime and entitlement gates', () => {
     expect(canUseAdMobNative(dev, 'android', true)).toBe(true);
     expect(canUseAdMobNative(standalone, 'android', true)).toBe(true);
     expect(canUseAdMobNative(dev, 'android', false)).toBe(false);
-    expect(canUseAdMobNative(standalone, 'ios', true)).toBe(false);
+    expect(canUseAdMobNative(standalone, 'ios', true)).toBe(true);
   });
 
   it('keeps active entitlements ad-free through purchase, restore, loading, and errors', () => {

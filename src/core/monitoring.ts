@@ -38,9 +38,3 @@ export function reportFailure(area: string, _cause: unknown) {
 }
 
 export function clearMonitoringUser() { if (monitoringEnabled) Sentry.setUser(null); }
-
-export function sendDevelopmentTestEvent() {
-  if (!__DEV__ || !monitoringEnabled) return false;
-  Sentry.captureException(new Error('Fitapp developer test: handled exception'), { tags: { area: 'developer-test' } });
-  return true;
-}

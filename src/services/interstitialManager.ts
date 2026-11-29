@@ -1,5 +1,5 @@
 import { ANDROID_TEST_INTERSTITIAL } from './adUnit';
-import { canUseManualTestInterstitial } from './adTestingPolicy';
+import { canUseManualTestInterstitial, isOfficialTestInterstitial } from './adTestingPolicy';
 
 export type AdEligibility = 'free' | 'premium' | 'unresolved';
 export type AdContext = { eligibility: AdEligibility; safeScreen: boolean; foreground: boolean };
@@ -182,8 +182,8 @@ export class InterstitialManager {
     const nextEligibleAt = nextAllowedAt(this.shownAt, this.launchedAt, now);
     return {
       ...this.snapshot,
-      testUnitActive: this.unitId === ANDROID_TEST_INTERSTITIAL,
-      testControlsEnabled: this.options.internalTestingEnabled === true && this.unitId === ANDROID_TEST_INTERSTITIAL,
+      testUnitActive: isOfficialTestInterstitial(this.unitId),
+      testControlsEnabled: this.options.internalTestingEnabled === true && isOfficialTestInterstitial(this.unitId),
       eligibility: this.context.eligibility,
       safeScreen: this.context.safeScreen,
       foreground: this.context.foreground,
@@ -382,7 +382,7 @@ export class InterstitialManager {
     }
     try {
       const requestUnit = purpose === 'test' ? this.options.testUnitId ?? ANDROID_TEST_INTERSTITIAL : this.unitId;
-      if (purpose === 'test' && (requestUnit !== ANDROID_TEST_INTERSTITIAL || this.unitId !== ANDROID_TEST_INTERSTITIAL)) {
+      if (purpose === 'test' && (!isOfficialTestInterstitial(requestUnit) || requestUnit !== this.unitId)) {
         this.publish({ ...this.snapshot, reason: 'test controls require the official Google test unit' });
         this.record('test ad suppressed', 'official Google test unit is not active');
         return false;
@@ -466,7 +466,7 @@ export class InterstitialManager {
       else if (!this.ad || !this.snapshot.ready) this.record('ad suppressed', 'interstitial is not ready');
       return false;
     }
-    if (purpose === 'test' && this.adPurpose !== 'test' && this.unitId !== ANDROID_TEST_INTERSTITIAL) return false;
+    if (purpose === 'test' && this.adPurpose !== 'test' && !isOfficialTestInterstitial(this.unitId)) return false;
     if (this.now() - this.consentFlowEndedAt < CONSENT_OVERLAY_COOLDOWN) {
       if (purpose === 'test') this.record('test interstitial suppressed', 'consent form was recently displayed');
       return false;
@@ -498,7 +498,7 @@ export class InterstitialManager {
   }
 
   async loadTestInterstitial() {
-    if (this.options.internalTestingEnabled !== true || this.unitId !== ANDROID_TEST_INTERSTITIAL || (this.options.testUnitId ?? ANDROID_TEST_INTERSTITIAL) !== ANDROID_TEST_INTERSTITIAL) {
+    if (this.options.internalTestingEnabled !== true || !isOfficialTestInterstitial(this.unitId) || (this.options.testUnitId ?? ANDROID_TEST_INTERSTITIAL) !== this.unitId) {
       this.record('test interstitial suppressed', 'internal test build and official test unit are required');
       return false;
     }
@@ -525,7 +525,7 @@ export class InterstitialManager {
   }
 
   async showTestInterstitial() {
-    if (this.options.internalTestingEnabled !== true || this.unitId !== ANDROID_TEST_INTERSTITIAL || (this.options.testUnitId ?? ANDROID_TEST_INTERSTITIAL) !== ANDROID_TEST_INTERSTITIAL) {
+    if (this.options.internalTestingEnabled !== true || !isOfficialTestInterstitial(this.unitId) || (this.options.testUnitId ?? ANDROID_TEST_INTERSTITIAL) !== this.unitId) {
       this.record('test interstitial suppressed', 'internal test build and official test unit are required');
       return false;
     }
@@ -543,7 +543,7 @@ export class InterstitialManager {
   canResetTestConsent() {
     return this.options.internalTestingEnabled === true &&
       this.options.umpDebugTestDevice === true &&
-      this.unitId === ANDROID_TEST_INTERSTITIAL &&
+      isOfficialTestInterstitial(this.unitId) &&
       this.adapter?.resetConsentForTesting !== undefined;
   }
 

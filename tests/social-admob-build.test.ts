@@ -46,7 +46,7 @@ describe('native social OAuth build configuration', () => {
     const ads = readFileSync(join(root, 'src/services/adMob.ts'), 'utf8');
     expect(config).toContain("buildChannel === 'local-preview'");
     expect(config).toContain('internalBuild,');
-    expect(ads).toContain('Constants.expoConfig?.extra?.admob?.internalBuild === true');
+    expect(ads).toContain('Constants.expoConfig?.extra?.admob?.internalAdMobTestBuild === true');
     expect(ads).not.toContain('internalBuildFlag: process.env.EXPO_PUBLIC_CUBYFIT_ADMOB_TESTING');
   });
 });

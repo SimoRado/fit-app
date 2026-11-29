@@ -26,6 +26,8 @@ import { CircleButton, EmptyAction, IconBox, MenuItem, SectionLink, StatTrio, is
 import type { OpenWorkout } from '../../data/db';
 import { useSubscription } from '../../state/subscriptions';
 import { useSegmentThumb } from '../../ui/segmentMotion';
+import { RestTimerSheet } from '../../ui/RestTimerSheet';
+import { REST_PREFERENCE_KEY, formatRestSeconds, parseRestSeconds } from '../../core/restTimer';
 import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMonth } from '../../ui/ProgressCalendar';
 import { dayLabel, type CalendarCell, type MiniCell } from '../../ui/HistoryCalendar';
 
@@ -84,6 +86,8 @@ export default function Workouts() {
   const subscription = useSubscription();
   const [openWorkout, setOpenWorkout] = useState<OpenWorkout | null>(null);
   const [routineMenu, setRoutineMenu] = useState<Routine | null>(null);
+  const [restSeconds, setRestSeconds] = useState(parseRestSeconds(null));
+  const [restSheet, setRestSheet] = useState(false);
   const [routineDetails, setRoutineDetails] = useState<Routine | null>(null);
   // Loading, "no routines yet" and a failed read are different states: empty states wait for the first read.
   const load = useLoadState('workouts');
@@ -96,6 +100,7 @@ export default function Workouts() {
     Promise.all([repo.workouts(), repo.trainingWorkouts(), repo.routines(), repo.routineExercises(), repo.routineExerciseList(), repo.restDays(), repo.preferences(), repo.openWorkoutSession(profile.id)])
       .then(([allWorkouts, completedWorkouts, savedRoutines, routineLinks, routineExercises, days, preferences, open]) => {
         if (!current) return;
+        setRestSeconds(parseRestSeconds(preferences.find(item => item.key === REST_PREFERENCE_KEY)?.value));
         setWorkouts(allWorkouts); setTraining(completedWorkouts); setRoutines(savedRoutines); setLinks(routineLinks); setExercises(routineExercises); setRest(days.map(x => x.day)); setWeeklyPlan(parseGymSchedule(preferences.find(item => item.key === gymSchedulePreferenceKey)?.value)); setOverrides(parseGymOverrides(preferences.find(item => item.key === gymOverridesPreferenceKey)?.value)); setPlanHistory(parseGymPlanHistory(preferences.find(item => item.key === gymPlanHistoryPreferenceKey)?.value)); setPreferences(new Map(preferences.map(item => [item.key, item.value]))); setOpenWorkout(open);
         succeed();
       }).catch(error => { if (current && !fail()) message(error); });
@@ -213,6 +218,15 @@ export default function Workouts() {
       <View style={{ flex: 1 }}><Button title={todayPlan?.kind === 'rest' ? 'Undo rest day' : 'Rest day'} kind="ghost" onPress={() => todayPlan?.kind === 'rest' ? (todayPlan.oneOff ? saveSchedule({ rest: { day: today, on: false } }) : saveDay(today, { kind: 'none' })) : saveDay(today, { kind: 'rest' })}/></View>
     </View>
 
+    {/* Default rest between sets: a compact setting, not a card. */}
+    <Pressable accessibilityRole="button" accessibilityLabel={`Rest timer, ${formatRestSeconds(restSeconds)} between sets`} hitSlop={6} onPress={() => setRestSheet(true)}
+      style={{ alignSelf: 'flex-start', minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: p.light ? p.soft1 : p.card2 }}>
+      <Ionicons name="timer-outline" size={15} color={p.text}/>
+      <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 12.5 }}>Rest timer</Text>
+      <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{formatRestSeconds(restSeconds)}</Text>
+      <Ionicons name="chevron-forward" size={13} color={p.muted}/>
+    </Pressable>
+
     {/* History (`.wa-rec`) */}
     <SectionLink title="History"/>
     <StatTrio items={[{ label: 'Sessions', value: String(last30.length) }, { label: 'This month', value: String(stats.month) }, { label: 'Avg time', value: avgMinutes === null ? '—' : `${avgMinutes}m` }]}/>
@@ -223,6 +237,8 @@ export default function Workouts() {
       : <EmptyAction text={workouts.length > 0 && openWorkout ? 'Your current workout is shown above.' : 'Finished workouts will appear here.'}/>}
     </>}
 
+    <BottomSheet visible={restSheet} title="Default rest time" onClose={() => setRestSheet(false)}>{close => <RestTimerSheet initial={restSeconds} close={close}
+      onSave={async seconds => { await repo.setPreference(REST_PREFERENCE_KEY, String(seconds)); setRestSeconds(seconds); }}/>}</BottomSheet>
     <BottomSheet visible={!!routineMenu} title={routineMenu?.name ?? 'Routine'} onClose={() => setRoutineMenu(null)}>{close => routineMenu && <View style={{ gap: 6 }}>
       <MenuItem icon="list-outline" label="View routine details" onPress={() => close(() => setRoutineDetails(routineMenu))}/>
       <MenuItem icon="play" label="Start workout" onPress={() => close(() => startRoutine(routineMenu))}/>

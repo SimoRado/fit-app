@@ -1,5 +1,64 @@
 import type { CustomerInfo, PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
 
+/**
+ * RevenueCat entitlement identifiers are public product configuration, not
+ * credentials. Cubyfit uses the same entitlement in its Test Store and store
+ * projects, so a missing optional Expo public variable must not turn every
+ * verified Pro customer into Free.
+ */
+export const CUBYFIT_PRO_ENTITLEMENT_ID = 'cubyfit_pro';
+
+export type EntitlementConfiguration = {
+  id: typeof CUBYFIT_PRO_ENTITLEMENT_ID;
+  source: 'default' | 'environment' | 'invalid';
+  error: string | null;
+};
+
+/**
+ * Keep a single entitlement name across Development and Production. An empty
+ * environment value uses the established public identifier; a different value
+ * fails closed instead of silently checking a second entitlement name.
+ */
+export function resolveCubyfitEntitlementId(value: string | undefined): EntitlementConfiguration {
+  const configured = value?.trim();
+  if (!configured) return { id: CUBYFIT_PRO_ENTITLEMENT_ID, source: 'default', error: null };
+  if (configured === CUBYFIT_PRO_ENTITLEMENT_ID) return { id: CUBYFIT_PRO_ENTITLEMENT_ID, source: 'environment', error: null };
+  return {
+    id: CUBYFIT_PRO_ENTITLEMENT_ID,
+    source: 'invalid',
+    error: `RevenueCat entitlement configuration must be ${CUBYFIT_PRO_ENTITLEMENT_ID}.`,
+  };
+}
+
+export type RevenueCatKeyConfiguration = {
+  apiKey: string | undefined;
+  error: string | null;
+};
+
+/** Select and validate the public SDK key without ever exposing its value. */
+export function resolveRevenueCatApiKey(input: {
+  development: boolean;
+  platform: 'android' | 'ios';
+  testKey: string | undefined;
+  androidKey: string | undefined;
+  iosKey: string | undefined;
+}): RevenueCatKeyConfiguration {
+  const apiKey = input.development
+    ? input.testKey
+    : input.platform === 'android' ? input.androidKey : input.iosKey;
+  if (!apiKey) return { apiKey: undefined, error: input.development ? 'RevenueCat Test Store key is missing.' : 'RevenueCat production key is missing.' };
+  if (input.development && !apiKey.startsWith('test_')) return { apiKey, error: 'Only a RevenueCat Test Store public key is allowed here.' };
+  if (!input.development && apiKey.startsWith('test_')) return { apiKey, error: 'RevenueCat Test Store is disabled in release builds.' };
+  // RevenueCat issues app-specific public keys. Validating the public prefix
+  // prevents a cross-platform key from turning a StoreKit build into a
+  // confusing, unresolved entitlement state.
+  const expectedPrefix = input.platform === 'ios' ? 'appl_' : 'goog_';
+  if (!input.development && !apiKey.startsWith(expectedPrefix)) {
+    return { apiKey, error: `RevenueCat ${input.platform === 'ios' ? 'iOS' : 'Android'} public SDK key is invalid.` };
+  }
+  return { apiKey, error: null };
+}
+
 export function subscriptionPackages(offering: PurchasesOffering | null): { annual: PurchasesPackage | null; monthly: PurchasesPackage | null; weekly: PurchasesPackage | null } {
   return { annual: offering?.annual ?? null, monthly: offering?.monthly ?? null, weekly: offering?.weekly ?? null };
 }

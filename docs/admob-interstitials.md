@@ -2,34 +2,36 @@
 
 ## Configuration
 
-Install `react-native-google-mobile-ads` with `npx expo install react-native-google-mobile-ads`. The Expo config plugin is in `app.config.js`. It reads the two Android identifiers from the ignored local `.env.local` file or the corresponding EAS build environment:
+Install `react-native-google-mobile-ads` with `npx expo install react-native-google-mobile-ads`. The Expo config plugin is in `app.config.js`. It reads platform identifiers from the ignored local `.env.local` file or the corresponding EAS build environment:
 
 | Variable | Purpose | Format |
 | --- | --- | --- |
 | `GOOGLE_ADMOB_APP_ID` | Android AdMob **App ID** in the generated Android manifest | `ca-app-pub-…~…` |
 | `GOOGLE_ADMOB_AD_UNIT_ID` | Android **interstitial ad unit** passed to ad requests | `ca-app-pub-…/…` |
+| `GOOGLE_ADMOB_IOS_APP_ID` | iOS AdMob **App ID** in the generated iOS project | `ca-app-pub-…~…` |
+| `GOOGLE_ADMOB_IOS_AD_UNIT_ID` | iOS **interstitial ad unit** passed to production requests | `ca-app-pub-…/…` |
 
-The config validates both formats. These IDs are public identifiers, but the project's convention is to keep environment specific values out of Git. Expo exposes the ad unit through `Constants.expoConfig.extra.admob`; the plugin writes the App ID at native build time. Changing the App ID or adding this native package requires a new APK. A JS update alone cannot add the native module or change the Android manifest.
+The config validates both formats. These IDs are public identifiers. The iOS production values are intentionally set in the `testflight`, `production`, and `production-smoke` EAS profiles so every store-channel build receives the matching native App ID and JavaScript ad unit; Android values and profiles are unchanged. Expo exposes the ad unit through `Constants.expoConfig.extra.admob`; the plugin writes each App ID at native build time. Changing an App ID or adding this native package requires a new native build. A JavaScript update alone cannot add the native module or change a native manifest.
 
 Android development and internal preview bundles use Google's official interstitial test unit, `ca-app-pub-3940256099942544/1033173712`. Live inventory requires **all** of the following: a non development JS bundle, `EXPO_PUBLIC_ADMOB_PRODUCTION_ADS_ENABLED=true`, `CUBYFIT_ADMOB_BUILD_CHANNEL=production` at build/export time, and a valid configured unit. Leave both switches off for every internal preview. Do not test a live unit on a personal development device. The official test unit is a request unit; the Android App ID remains the Cubyfit App ID in the native manifest.
 
-The native library is linked for iOS builds, but Cubyfit does not request or display iOS ads. The plugin uses Google's published sample iOS App ID solely to keep the linked SDK configured. Add an iOS AdMob app and design its consent and placement separately before enabling iOS production ads. The library's v17 native prerequisites include React Native 0.86+, New Architecture, Android API 24+, and iOS 15.1+.
+Internal/development iOS builds use Google's published sample App ID and interstitial test inventory. Store-channel iOS EAS workers fail closed unless both iOS identifiers above are supplied, so sample inventory cannot reach TestFlight or the App Store. The internally distributed `production-smoke` profile explicitly overrides the production environment to sample/test inventory too. The same existing placement, entitlement, foreground, UMP, and frequency gates apply to iOS. The internal diagnostic controls now recognize both Google's Android and iOS official interstitial test units. It still requires a real-device validation after AdMob setup. The library's v17 native prerequisites include React Native 0.86+, New Architecture, Android API 24+, and iOS 15.1+.
 
 ## Consent and privacy
 
 The manager runs only after a signed in account has a local profile and a resolved free RevenueCat state. It calls UMP `AdsConsent.gatherConsent()` on the safe home/workout list screen, which refreshes consent information and presents Google's form when required. If the refresh fails, it checks UMP's cached `canRequestAds` status. It initializes the Mobile Ads SDK and loads ads only when UMP permits requests. A denied or unknown permission prevents ad requests. The Profile Settings list shows **Ad privacy options** when UMP reports the option is required; opening it pauses ads and checks the new permission before resuming. The app supplies no keywords, meal data, workout records, health metrics, or fitness history as ad request targeting data.
 
-Set up and publish the applicable consent messages in AdMob **Privacy & messaging**. Test regulated geography behavior with UMP test device configuration before release. Review the app's privacy notice and Google Play **Data safety** declarations against the SDK's actual data collection and your regions. In Play Console, declare that the app contains ads. Verify any app ads.txt and AdMob app verification requirements for the release. The SDK and UMP flow alone do not establish legal compliance.
+Set up and publish the applicable consent messages in AdMob **Privacy & messaging**. For personalized advertising/IDFA use, publish an **IDFA message** there: the installed UMP bridge then presents its explainer and Apple's one-time ATT system alert from the existing `NSUserTrackingUsageDescription`. ATT denial does not block UMP-permitted non-IDFA ads. The Expo plugin also emits Google's current official `SKAdNetworkItems` list; review it whenever upgrading the Mobile Ads SDK or adding mediation. Test regulated geography and ATT behavior with UMP test-device configuration before release. Review the app's privacy notice and App Store/Google Play disclosures against the SDK's actual data collection and your regions. The SDK and UMP flow alone do not establish legal compliance.
 
 ## Internal AdMob Testing screen
 
 In a development build or an explicitly internal build, open **Profile → Settings → AdMob Testing**. The screen reports the actual runtime classifier, native module, SDK, interstitial, UMP, RevenueCat eligibility, and persisted automatic frequency state. Its bounded in-memory event history is diagnostic only; clearing it does not change consent, subscriptions, frequency caps, or user data. Copy Diagnostic Report redacts key, token, and email patterns and does not include provider or ad-unit identifiers.
 
-The Load and Show controls are compiled into local APKs and the internal EAS profiles only. They require the official Google Android test interstitial, permitted UMP consent, foreground state, and a confirmed Free entitlement. Manual displays bypass automatic cooldowns but never write to the automatic frequency counter. The build-time production-ad switch suppresses the testing entry and controls. Internal builds keep production ads disabled.
+The Load and Show controls are compiled into local development clients and internal EAS profiles only. They require the official Google test interstitial for the active platform, permitted UMP consent, foreground state, and a confirmed Free entitlement. Manual displays bypass automatic cooldowns but never write to the automatic frequency counter. The build-time production-ad switch suppresses the testing entry and controls. Internal builds keep production ads disabled.
 
 Manual test flow:
 
-1. Use `npm run android:apk:preview` or `npm run android:apk:dev`, then open Profile → AdMob Testing.
+1. Use an Android local preview/development build or an iOS EAS development/preview build, then open Profile → AdMob Testing.
 2. Wait for RevenueCat to resolve to Free and complete any UMP form. Tap **Load Test Interstitial** and wait for the loaded status.
 3. Tap **Show Test Interstitial**. Dismissal should return to Cubyfit; no workout or frequency-cap record is created.
 4. Use **Refresh Diagnostics** to refresh cached UMP status and the existing RevenueCat customer info. **Clear Diagnostic History** only clears the in-memory log and last-event fields.
@@ -65,13 +67,13 @@ Expo Go and an older development client without the three Google Mobile Ads nati
 
 Manual test flow (development only):
 
-1. Configure the local IDs and keep the production switches off. Build and install a development APK when ready, then launch its Metro session. Verify a Google **Test Ad** label; never use a live ad unit here.
+1. Configure the local IDs and keep the production switches off. Build and install a development client for the platform under test, then launch its Metro session. Verify a Google **Test Ad** label; never use a live ad unit here.
 2. Sign in to a free account with a completed local profile. Confirm the UMP message and Profile privacy option behavior for a test device and relevant geography. Wait five minutes after launch.
 3. Complete a workout with a recorded set, then finish and save it. The completion sheet and navigation should finish before the interstitial appears. If an ad has not loaded, the workout should still be saved and the app should continue.
 4. Repeat within eight minutes and verify no second ad. Repeat after the interval and check the rolling daily limit. Restart the app and confirm the cap remains.
 5. Activate or restore Premium in the existing RevenueCat screen. Confirm that no further ad requests or interstitials occur. Test airplane mode and a failed ad load; workouts and navigation should remain usable.
 6. Check development logs under `[Cubyfit ads]` for initialization, consent, loaded, shown, dismissed, failed, Premium, and frequency messages. Logs contain no account or fitness details.
 
-Known limits: this integration has no iOS ad placement; the device must have a newly built native client for real ad testing; an account without resolved RevenueCat status does not receive ads. Google may return no fill even when consent and the local caps allow a request. Review the current Expo Doctor report and test release signing before Play submission.
+Known limits: native iOS compilation and real-device testing have not yet been performed; the device must have a newly built native client for real ad testing; an account without resolved RevenueCat status does not receive ads. Google may return no fill even when consent and the local caps allow a request. Review the current Expo Doctor report and test release signing before store submission.
 
 References: [Expo config](https://docs.expo.dev/workflow/configuration.md), [Expo environment variables](https://docs.expo.dev/guides/environment-variables.md), [Invertase Expo installation](https://docs.page/invertase/react-native-google-mobile-ads/installation/expo), [consent](https://docs.page/invertase/react-native-google-mobile-ads/european-user-consent), [interstitials](https://docs.page/invertase/react-native-google-mobile-ads/ad-formats/interstitial), [Google Android test ads](https://developers.google.com/admob/android/test-ads).

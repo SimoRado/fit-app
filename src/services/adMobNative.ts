@@ -6,7 +6,7 @@ import { canUseAdMobNative } from './adRuntime';
 export async function loadAdMobNative(debugEeaTestDeviceId?: string): Promise<AdsAdapter | null> {
   const names = ['RNGoogleMobileAdsModule', 'RNGoogleMobileAdsConsentModule', 'RNGoogleMobileAdsInterstitialModule'];
   const runtime = runtimeSignals().kind;
-  if (runtime === 'expo-go' || Platform.OS !== 'android') return null;
+  if (runtime === 'expo-go' || (Platform.OS !== 'android' && Platform.OS !== 'ios')) return null;
   let modulesPresent = false;
   try { modulesPresent = names.every(name => Boolean(TurboModuleRegistry.get(name))); }
   catch { return null; }

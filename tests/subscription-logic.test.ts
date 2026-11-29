@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomerInfo, PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
-import { activeEntitlements, isPurchaseCancelled, subscriptionPackages } from '../src/services/subscriptionLogic';
+import { activeEntitlements, CUBYFIT_PRO_ENTITLEMENT_ID, hasPremium, isPurchaseCancelled, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo } from '../src/services/subscriptionLogic';
 
 describe('subscription logic', () => {
   it('uses only the annual, monthly and weekly packages returned by the current Offering', () => {
@@ -16,6 +16,36 @@ describe('subscription logic', () => {
     expect(activeEntitlements(null, 'premium')).toEqual([]);
     expect(activeEntitlements(info, 'premium')).toEqual(['premium']);
     expect(activeEntitlements(info, 'missing')).toEqual([]);
+  });
+  it('uses the established Cubyfit Pro entitlement when the optional public variable is missing', () => {
+    const info = { entitlements: { active: { cubyfit_pro: {} } } } as unknown as CustomerInfo;
+    expect(resolveCubyfitEntitlementId(undefined)).toEqual({ id: CUBYFIT_PRO_ENTITLEMENT_ID, source: 'default', error: null });
+    expect(resolveCubyfitEntitlementId(' cubyfit_pro ')).toEqual({ id: CUBYFIT_PRO_ENTITLEMENT_ID, source: 'environment', error: null });
+    expect(hasPremium(info, resolveCubyfitEntitlementId(undefined).id)).toBe(true);
+  });
+  it('fails closed on a conflicting entitlement identifier', () => {
+    const info = { entitlements: { active: { cubyfit_pro: {} } } } as unknown as CustomerInfo;
+    const config = resolveCubyfitEntitlementId('another_entitlement');
+    expect(config.source).toBe('invalid');
+    expect(config.error).toMatch(/cubyfit_pro/);
+    expect(hasPremium(info, config.id)).toBe(true);
+  });
+  it('keeps entitlement state account-scoped through listener updates and expiry', () => {
+    const pro = { entitlements: { active: { cubyfit_pro: {} } } } as unknown as CustomerInfo;
+    const expired = { entitlements: { active: {} } } as unknown as CustomerInfo;
+    expect(visibleCustomerInfo(pro, 'clerk_a', 'clerk_a')).toBe(pro);
+    expect(hasPremium(pro, CUBYFIT_PRO_ENTITLEMENT_ID)).toBe(true);
+    expect(hasPremium(expired, CUBYFIT_PRO_ENTITLEMENT_ID)).toBe(false);
+    expect(visibleCustomerInfo(pro, 'clerk_b', 'clerk_a')).toBeNull();
+  });
+  it('keeps Development Test Store and Production SDK-key selection separate', () => {
+    expect(resolveRevenueCatApiKey({ development: true, platform: 'android', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'test_development', error: null });
+    expect(resolveRevenueCatApiKey({ development: false, platform: 'android', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'goog_production', error: null });
+    expect(resolveRevenueCatApiKey({ development: false, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'appl_production', error: null });
+    expect(resolveRevenueCatApiKey({ development: false, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'test_wrong_store' }).error).toMatch(/Test Store/);
+    expect(resolveRevenueCatApiKey({ development: false, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'goog_wrong_platform' }).error).toMatch(/iOS public SDK key/);
+    expect(resolveRevenueCatApiKey({ development: false, platform: 'android', testKey: 'test_development', androidKey: 'appl_wrong_platform', iosKey: 'appl_production' }).error).toMatch(/Android public SDK key/);
+    expect(resolveRevenueCatApiKey({ development: true, platform: 'android', testKey: undefined, androidKey: 'goog_production', iosKey: undefined }).error).toMatch(/missing/);
   });
   it('recognizes a successful empty CustomerInfo entitlement map', () => {
     const info = { entitlements: { active: {} } } as unknown as CustomerInfo;

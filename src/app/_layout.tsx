@@ -45,29 +45,44 @@ export const ErrorBoundary = Sentry.wrapExpoRouterErrorBoundary(RenderError);
 
 const convexUrl = process.env.EXPO_PUBLIC_CONVEX_URL;
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
-if (!convexUrl || !publishableKey) throw new Error('Missing Clerk or Convex configuration');
-// Do this before Clerk can restore a cached session or Convex can make a
-// protected request. A development Convex deployment with a production Clerk
-// key (or the reverse) must never look like a recoverable auth failure.
-validateCubyfitAuthConfiguration(convexUrl, publishableKey);
 // Internal development/preview binaries may intentionally use Clerk's test
 // instance. A distributable production binary must fail closed instead of
 // silently authenticating against that instance.
 const internalBuild = Constants.expoConfig?.extra?.admob?.internalBuild === true;
 const productionBuild = Constants.expoConfig?.extra?.admob?.productionBuild === true;
-if (!allowsClerkPublishableKey(publishableKey, __DEV__, internalBuild)) {
-  throw new Error('Production builds require a live Clerk publishable key');
+/**
+ * Every configuration check runs before any Clerk session or Convex request exists. A failure
+ * fails closed: no auth or data client is created and only a static error screen renders.
+ * It is not thrown at module scope, because a root route that throws while loading makes Expo
+ * Router report every route as "missing the required default export" and then crash reading
+ * `ErrorBoundary` of an undefined module, hiding the real cause.
+ */
+function configurationError(): Error | null {
+  try {
+    if (!convexUrl || !publishableKey) throw new Error('Missing Clerk or Convex configuration');
+    // A development Convex deployment with a production Clerk key (or the reverse) must never
+    // look like a recoverable auth failure.
+    validateCubyfitAuthConfiguration(convexUrl, publishableKey);
+    if (!allowsClerkPublishableKey(publishableKey, __DEV__, internalBuild)) {
+      throw new Error('Production builds require a live Clerk publishable key');
+    }
+    if (productionBuild && !usesExpectedConvexDeployment(convexUrl, 'production')) {
+      throw new Error('Production builds must use the existing Cubyfit production Convex deployment');
+    }
+    if (internalBuild && !usesExpectedConvexDeployment(convexUrl, 'development')) {
+      throw new Error('Cubyfit internal builds must use the development Convex deployment');
+    }
+    return null;
+  } catch (cause) {
+    return cause instanceof Error ? cause : new Error('Invalid Cubyfit configuration');
+  }
 }
-if (productionBuild && !usesExpectedConvexDeployment(convexUrl, 'production')) {
-  throw new Error('Production builds must use the existing Cubyfit production Convex deployment');
-}
-if (internalBuild && !usesExpectedConvexDeployment(convexUrl, 'development')) {
-  throw new Error('Cubyfit internal builds must use the development Convex deployment');
-}
-const convex = new ConvexReactClient(convexUrl, { unsavedChangesWarning: false });
+const configError = configurationError();
+if (configError) Sentry.captureException(configError, { tags: { area: 'configuration' } });
+const convex = configError ? null : new ConvexReactClient(convexUrl!, { unsavedChangesWarning: false });
 // The Clerk identity is deleted before the device can observe completion.
 // This client sends no Clerk token and calls only the minimal completion query.
-const deletionCompletionClient = new ConvexHttpClient(convexUrl);
+const deletionCompletionClient = configError ? null : new ConvexHttpClient(convexUrl!);
 
 function Loading() { const { palette } = useVoltTheme(); return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center' }}><ActivityIndicator color={palette.accent}/></View>; }
 
@@ -162,7 +177,7 @@ function Navigator() {
         for (const pending of saved) {
           if (!active) return;
           step = 'completion';
-          const state = await deletionCompletionClient.query(api.accountDeletion.completionStatus, { receipt: pending.receipt });
+          const state = await deletionCompletionClient!.query(api.accountDeletion.completionStatus, { receipt: pending.receipt });
           if (!active) return;
           if (!state?.completed) continue;
           step = 'reminders';
@@ -209,7 +224,17 @@ function Navigator() {
   return signedIn && userId ? <LocalAccount key={userId} userId={userId}><AuthenticatedStack signedIn={signedIn}/></LocalAccount> : <AuthStack/>;
 }
 
+/** Fail-closed screen for an invalid build configuration: no Clerk, Convex or local data. */
+function ConfigurationError({ error }: { error: Error }) {
+  return <View style={{ flex: 1, backgroundColor: '#0B1446', justifyContent: 'center', padding: 24, gap: 12 }}>
+    <Text accessibilityRole="header" style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '700' }}>Cubyfit cannot start</Text>
+    <Text style={{ color: '#C9E3FF', fontSize: 14, lineHeight: 20 }}>This build is not configured correctly, so sign-in is disabled to protect your account. Please install the latest version.</Text>
+    {__DEV__ && <Text selectable style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 18 }}>{error.message}</Text>}
+  </View>;
+}
+
 export default function Root() {
+  if (configError || !convex) return <ConfigurationError error={configError ?? new Error('Invalid Cubyfit configuration')}/>;
   return <SafeAreaProvider><VoltThemeProvider><AppFonts><MotionProvider><ClerkProvider publishableKey={publishableKey!} tokenCache={tokenCache}>
     <ConvexProviderWithClerk client={convex} useAuth={useAuth}><SubscriptionProvider><Navigator/></SubscriptionProvider></ConvexProviderWithClerk>
   </ClerkProvider></MotionProvider></AppFonts></VoltThemeProvider></SafeAreaProvider>;

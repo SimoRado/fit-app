@@ -13,7 +13,7 @@ import { fonts } from './theme';
 import { usePalette } from './voltKit';
 import { useApp } from '../state/app';
 import { localize } from '../core/i18n';
-import { datePartLength, datePartOrder, isoFromParts, joinIsoDate, padDatePart, parsePastedDate, splitIsoDate, typeDatePart, validateDateParts, type DateLimits, type DatePart } from '../core/dateInput';
+import { datePartLength, datePartOrder, joinIsoDate, padDatePart, parsePastedDate, splitIsoDate, typeDatePart, validateDateParts, type DateLimits, type DatePart } from '../core/dateInput';
 
 const placeholders: Record<DatePart, string> = { day: 'DD', month: 'MM', year: 'YYYY' };
 const captions: Record<DatePart, string> = { day: 'Day', month: 'Month', year: 'Year' };
@@ -66,6 +66,3 @@ export function DateField({ label, value, onChange, limits, autoComplete }: { la
     {showError && <Text accessibilityRole="alert" style={{ color: p.danger, fontSize: 12.5 }}>{localize(error!, language)}</Text>}
   </View>;
 }
-
-/** True when `value` is a complete, valid date within `limits` (for form submission checks). */
-export function dateFieldValid(value: string, limits?: DateLimits) { return validateDateParts(splitIsoDate(value), limits) === null && isoFromParts(splitIsoDate(value)) === value; }

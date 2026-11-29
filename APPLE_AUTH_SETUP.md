@@ -1,6 +1,8 @@
 # Apple authentication setup
 
-Updated 2026-11-09. Fitapp uses the existing Clerk account as the only authentication identity. Apple sign-in does not create a separate Fitapp account system.
+Updated 2026-11-29. Fitapp uses the existing Clerk account as the only authentication identity. Apple sign-in does not create a separate Fitapp account system.
+
+> Current release gate: the owner has completed the Apple membership, App Store Connect, primary App ID/Sign in with Apple, Services ID, Clerk hosted credentials, callback domain/URL, and Private Email Relay setup. The app now includes `webcredentials:clerk.cubyfit.app` and an explicit Clerk Apple entitlement. Native iOS Apple sign-in remains intentionally disabled until Clerk confirms a supported Apple-token revocation path for account deletion and that path is implemented and tested. This supersedes earlier statements in this file that membership was unavailable.
 
 ## Current implementation
 
@@ -39,15 +41,15 @@ The dashboard's mobile SSO redirect allowlist and a complete Android Apple login
 
 ## iOS: native Apple authentication
 
-The code and Expo configuration are ready for native Clerk Sign in with Apple, but this workspace has no paid Apple Developer Program membership and no iOS build has been configured or tested. Clerk requires the exact App ID Prefix and Bundle ID to register a native application. The project does not invent an App ID Prefix, Team ID, certificate, key, or Services ID.
+The code and Expo configuration are ready for native Clerk Sign in with Apple, but no iOS build has been configured or tested. The owner reports that Apple Developer membership is active, with App ID Prefix/Team ID `TA9D227XR9`, bundle ID `com.bettereveryday.fitness`, and production Apple social credentials already configured in Clerk. This workspace does not store a private key, Key ID, or client secret.
 
-After Apple Developer Program access is available:
+Before enabling the release gate:
 
-1. In the Apple Developer portal, register the App ID `com.bettereveryday.fitness` and enable **Sign in with Apple**. Copy the exact **App ID Prefix** shown for that App ID. Do not assume the prefix; Apple may show a value distinct from the Team ID.
-2. In the existing Clerk development instance, open **Native applications**, enable the **Native API**, and add an iOS app with that exact App ID Prefix and bundle identifier `com.bettereveryday.fitness`.
-3. In Clerk **SSO connections**, enable Apple for sign-up and sign-in. Save the native application and Apple connection settings.
-4. Set `EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED=true` in the development build environment.
-5. Create and install an iOS development build, then test on a physical iPhone. The Expo Apple button is rendered only when the setting is enabled and `AppleAuthentication.isAvailableAsync()` confirms the device supports it.
+1. In Apple Developer, enable **Associated Domains** for the existing App ID. The committed Expo configuration emits `webcredentials:clerk.cubyfit.app`; this is not a universal link.
+2. In the **production** Clerk instance, open **Native applications**, enable the **Native API**, and add or verify the iOS application with exact App ID Prefix `TA9D227XR9` and bundle identifier `com.bettereveryday.fitness`. In **SSO connections**, confirm Apple is enabled for sign-up and sign-in.
+3. Establish and test a supported server-side Apple token revocation before deletion. Clerk documentation does not state that deleting the Clerk user revokes Apple authorization. Do not put the Apple private key or signed client secret in Expo; use trusted Convex secrets only after the provider-token/client-ID behavior is confirmed.
+4. Only then set both `EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED=true` and `EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED=true` in the intended EAS environment.
+5. Create and install an iOS development build, then test on a physical iPhone. The Expo Apple button is rendered only when the flags are enabled and `AppleAuthentication.isAvailableAsync()` confirms the device supports it.
 
 To build with EAS after Apple signing access is configured:
 

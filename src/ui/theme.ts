@@ -306,10 +306,6 @@ export function setAppearancePalette(appearance: Appearance) {
   setThemePalette(activeStyle, appearance);
 }
 
-export function getActiveAppearance(): Appearance {
-  return activeAppearance;
-}
-
 export function getActiveStyle(): Style {
   return activeStyle;
 }
@@ -337,10 +333,4 @@ export const spacing = { xs: 4, sm: 8, md: 12, base: 16, card: 16, screen: 18, s
 /** Prototype motion curves: --out and --spring. */
 export const easing = { out: [0.22, 1, 0.36, 1] as const, spring: [0.34, 1.56, 0.64, 1] as const };
 export const radii = { small: 14, input: 18, row: 20, tile: 20, card: 26, large: 30, pill: 999 } as const;
-export const shadows = {
-  // Lotus `.card8`: 0 1px 2px rgba(73,16,139,.04), 0 12px 30px -14px rgba(73,16,139,.16).
-  card: { shadowColor: '#49108B', shadowOpacity: 0.12, shadowRadius: 15, shadowOffset: { width: 0, height: 8 }, elevation: 2 },
-  // Lotus `.tabs`: 0 12px 32px rgba(42,9,80,.14) + lavender under-glow.
-  dock: { shadowColor: '#2A0950', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 12 }, elevation: 10 },
-} as const;
 export const fonts = { display: 'FitDisplay', displayHeavy: 'FitDisplayHeavy', body: 'FitBody', medium: 'FitBodyMedium', semibold: 'FitBodySemiBold', bold: 'FitBodyBold', mono: 'FitBodySemiBold', arabic: 'FitArabic', arabicBold: 'FitArabicBold' } as const;

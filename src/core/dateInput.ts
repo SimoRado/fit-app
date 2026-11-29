@@ -72,7 +72,3 @@ export function validateDateParts(parts: DateParts, limits: DateLimits = {}): st
 export const isoFromParts = (parts: DateParts) => joinIsoDate({ year: parts.year, month: padDatePart('month', parts.month), day: padDatePart('day', parts.day) });
 
 /** Display text for a stored ISO day in the app's DD/MM/YYYY order. */
-export function formatDayMonthYear(iso: string) {
-  const { day, month, year } = splitIsoDate(iso);
-  return day && month && year ? `${day}/${month}/${year}` : iso;
-}

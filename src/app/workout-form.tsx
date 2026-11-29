@@ -24,12 +24,12 @@ import { colors, fonts, brand } from '../ui/theme';
 import { CircleButton, EmptyAction, MenuItem, StatTrio, usePalette } from '../ui/voltKit';
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
 import { interstitialManager } from '../services/adMob';
+import { REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt } from '../core/restTimer';
 
 const blankSet = (): DraftSet => ({ id: uid(), reps: '', weight: '', duration: '', note: '', completed: false });
 const emptyDraft = (): WorkoutDraft => ({ original: null, name: '', day: dayKey(), start: localTime(), duration: '', notes: '', completed: false, items: [], sessionStatus: 'draft', elapsedSeconds: 0, runningSinceMs: null, pausedSinceMs: null, pausedSeconds: 0, finishedAtMs: null });
 const currentTimestamp = () => Date.now();
 /** Default rest between sets, started when a set is checked off during a live session. */
-const REST_SECONDS = 90;
 const valueNumber = (value: string) => value.trim() && Number.isFinite(Number(value)) ? Number(value) : null;
 const timerState = (draft: WorkoutDraft): WorkoutTimerState => ({ session_status: draft.sessionStatus, elapsed_seconds: draft.elapsedSeconds, running_since_ms: draft.runningSinceMs, paused_since_ms: draft.pausedSinceMs, paused_seconds: draft.pausedSeconds, finished_at_ms: draft.finishedAtMs });
 const withTimer = (draft: WorkoutDraft, timer: WorkoutTimerState): WorkoutDraft => ({ ...draft, sessionStatus: timer.session_status, elapsedSeconds: timer.elapsed_seconds, runningSinceMs: timer.running_since_ms, pausedSinceMs: timer.paused_since_ms, pausedSeconds: timer.paused_seconds, finishedAtMs: timer.finished_at_ms });
@@ -121,6 +121,11 @@ export default function WorkoutForm() {
   const [timerActionBusy, setTimerActionBusy] = useState(false);
   const [exerciseMenu, setExerciseMenu] = useState<number | null>(null);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  // Saved default rest (account-scoped); every new interval starts from it, −15/+15 never change it.
+  const restDefault = useRef(parseRestSeconds(null));
+  // Set once a live session is saved as completed: blocks a second finish and any later reopening.
+  const finishedRef = useRef(false);
+  const finishLock = useRef(false);
   const [previous, setPrevious] = useState<Map<string, WorkoutSet[]>>(new Map());
   const [muscles, setMuscles] = useState<Map<string, string>>(new Map());
   const reduced = useReducedMotion();
@@ -158,6 +163,12 @@ export default function WorkoutForm() {
 
   useEffect(() => {
     let active = true;
+    repo.preferences().then(rows => { if (active) restDefault.current = parseRestSeconds(rows.find(row => row.key === REST_PREFERENCE_KEY)?.value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     repo.exercises().then(rows => { if (active) { setExercises(rows); setExercisesReady(true); } }).catch(error => { if (active) message(error); });
     repo.exerciseMuscles().then(rows => { if (active) setMuscles(new Map(rows.map(row => [row.exercise_id, row.muscle_group]))); }).catch(() => undefined);
     return () => { active = false; };
@@ -186,6 +197,7 @@ export default function WorkoutForm() {
         const bundle = await repo.workoutSession(ownerId, session ?? id!);
         if (!active) return;
         if (!bundle) throw Error('Workout not found for this account.');
+        if (session && !id && bundle.workout.completed) { router.replace('/(tabs)/workouts'); return; }
         loadBundle(bundle);
         return;
       }
@@ -247,7 +259,7 @@ export default function WorkoutForm() {
     if (!set) return;
     updateSet(index, setIndex, { completed: !set.completed });
     const live = draftRef.current.sessionStatus === 'running' || draftRef.current.sessionStatus === 'paused';
-    if (!set.completed && live) setRestEndsAt(currentTimestamp() + REST_SECONDS * 1000);
+    if (!set.completed && live) setRestEndsAt(restIntervalEndsAt(currentTimestamp(), restDefault.current));
   }
   function moveItem(index: number, direction: -1 | 1) {
     updateDraft(current => ({ ...current, items: moveInList(current.items, index, index + direction) }));
@@ -338,7 +350,8 @@ export default function WorkoutForm() {
   }
 
   async function finishLiveWorkout(close: (after?: () => void) => void) {
-    if (saving) return;
+    if (saving || finishedRef.current || finishLock.current) return;
+    finishLock.current = true;
     setSaving(true);
     try {
       await persistQueue.current.catch(() => undefined);
@@ -354,12 +367,28 @@ export default function WorkoutForm() {
       workout.completed = 1;
       workout.duration_min = Math.ceil(seconds / 60);
       await repo.persistWorkoutSession(workout, makeBundle(candidate, workout));
-      draftRef.current = candidate; setDraft(candidate);
-      readyRef.current = false; setReady(false);
+      // Saved locally (sync queues as usual). From here the session is finished: keep showing it
+      // (never the "Opening workout…" placeholder), stop the rest timer and leave for Train.
+      finishedRef.current = true;
+      readyRef.current = false;
+      // The visible screen stays as it was (no "Log workout" flash) until navigation completes.
+      draftRef.current = candidate;
+      setRestEndsAt(null);
       changed();
-      close(() => { router.back(); interstitialManager.afterWorkoutSaved(workout.id); });
+      let left = false;
+      const leave = () => {
+        if (left) return;
+        left = true;
+        // Pops back to the Train tab and removes this screen, so Back cannot reopen the workout,
+        // whichever screen started it (Train, Home, a resumed session).
+        router.dismissTo('/(tabs)/workouts');
+        interstitialManager.afterWorkoutSaved(workout.id);
+      };
+      close(leave);
+      // The sheet normally calls `leave` when its slide-down ends; never depend on that alone.
+      setTimeout(leave, 600);
     } catch (error) { message(error); }
-    finally { setSaving(false); }
+    finally { finishLock.current = false; setSaving(false); }
   }
 
   function discardWorkout() {
@@ -447,7 +476,7 @@ export default function WorkoutForm() {
       {!live && (draft.original?.completed ? <Button title="Discard changes" kind="ghost" disabled={saving} onPress={() => router.back()}/> : <Button title="Discard changes" kind="ghost" disabled={saving} onPress={() => confirm('Discard workout changes?', () => router.back(), 'This removes unsaved changes only.', 'Discard')}/>)}
 
       {/* Rest timer chip, floating above the dock. */}
-      {restEndsAt !== null && <RestTimer endsAt={restEndsAt} onAdjust={delta => setRestEndsAt(value => value === null ? null : Math.max(currentTimestamp() + 5000, value + delta * 1000))} onSkip={() => setRestEndsAt(null)}/>}
+      {restEndsAt !== null && <RestTimer endsAt={restEndsAt} onAdjust={delta => setRestEndsAt(value => value === null ? null : adjustRestEndsAt(value, delta, currentTimestamp()))} onSkip={() => setRestEndsAt(null)}/>}
 
       <BottomSheet stableHeight="88%" visible={picker} title={editingExercise !== null ? 'Replace exercise' : 'Add exercise'} onClose={() => setPicker(false)}>{close => <>
         <ExerciseBrowser selectedIds={new Set(draft.items.filter((_, index) => index !== editingExercise).map(item => item.exerciseId))} onSelect={exercise => pickExercise(exercise, close)}/>

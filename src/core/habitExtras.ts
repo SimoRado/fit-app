@@ -2,7 +2,6 @@ import { addDays, daysBetween, weekStart } from './date';
 import { scheduled } from './logic';
 import { Habit, HabitCompletion, HabitProgress } from './types';
 
-export const HABIT_CATEGORIES = ['Fitness', 'Nutrition', 'Productivity', 'Mental Well-being', 'Personal Development', 'Other'] as const;
 export const validReminderTime = (time: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
 export function reminderTimes(habit: Habit): string[] {
   let values: unknown;

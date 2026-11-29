@@ -57,11 +57,15 @@ export function SocialAuth({ legalAccepted: externalLegal, onLegalChange, showLe
   const nativeBuild = isNativeRuntime(runtime.kind);
   const clerkConfigured = /^pk_(test|live)_/.test(process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? '');
   const appleNativeConfigured = clerkConfigured && process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED === 'true';
+  // Apple requires provider tokens to be revoked on account deletion. This
+  // explicit release gate stays false until the server-side Clerk/Apple path
+  // is implemented and proven; it never contains a credential or a token.
+  const appleDeletionRevocationVerified = process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED === 'true';
   const appleBrowserConfigured = clerkConfigured && process.env.EXPO_PUBLIC_CLERK_APPLE_ANDROID_OAUTH_ENABLED === 'true';
-  const appleMode = appleAuthMode({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable });
+  const appleMode = appleAuthMode({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, deletionRevocationVerified: appleDeletionRevocationVerified, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable });
   const applePresentation = appleButtonPresentation(Platform.OS, appleMode, appleBrowserConfigured);
-  const appleUnavailableMessage = appleAuthUnavailableMessage({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable, availabilityChecked: appleAvailabilityChecked });
-  const appleReason = appleAvailabilityReason({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable, availabilityChecked: appleAvailabilityChecked });
+  const appleUnavailableMessage = appleAuthUnavailableMessage({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, deletionRevocationVerified: appleDeletionRevocationVerified, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable, availabilityChecked: appleAvailabilityChecked });
+  const appleReason = appleAvailabilityReason({ platform: Platform.OS, runtime: runtime.kind, nativeEnabled: appleNativeConfigured, deletionRevocationVerified: appleDeletionRevocationVerified, browserEnabled: appleBrowserConfigured, systemAvailable: appleAvailable, availabilityChecked: appleAvailabilityChecked });
   useEffect(() => {
     authDiagnostic('runtime', {
       kind: runtime.kind,
@@ -77,8 +81,8 @@ export function SocialAuth({ legalAccepted: externalLegal, onLegalChange, showLe
     });
   }, [runtime.kind, runtime.executionEnvironment, runtime.appOwnership, runtime.hasExpoGoConfig, runtime.isRunningInExpoGo, runtime.expoVersion, runtime.debugMode, runtime.appIdMatches, runtime.expoGoModule, runtime.legacyPurchasesBridgeModule]);
   useEffect(() => {
-    authDiagnostic('availability', { platform: Platform.OS, runtime: runtime.kind, androidFlag: appleBrowserConfigured, iosFlag: appleNativeConfigured, button: applePresentation ?? 'hidden', reason: appleReason }, 'APPLE');
-  }, [runtime.kind, appleBrowserConfigured, appleNativeConfigured, applePresentation, appleReason]);
+    authDiagnostic('availability', { platform: Platform.OS, runtime: runtime.kind, androidFlag: appleBrowserConfigured, iosFlag: appleNativeConfigured, iosDeletionRevocationVerified: appleDeletionRevocationVerified, button: applePresentation ?? 'hidden', reason: appleReason }, 'APPLE');
+  }, [runtime.kind, appleBrowserConfigured, appleNativeConfigured, appleDeletionRevocationVerified, applePresentation, appleReason]);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !nativeBuild || !appleNativeConfigured) { setAppleAvailabilityChecked(true); return; }
     let active = true;

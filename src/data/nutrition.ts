@@ -14,15 +14,6 @@ async function owner() {
   if (!profile) throw Error('Complete your fitness profile before logging nutrition.');
   return profile.id;
 }
-export async function nutritionEnabled() {
-  const id = await owner();
-  const row = await (await db()).getFirstAsync<{ enabled: number }>('SELECT enabled FROM nutrition_preferences WHERE owner_id=?', id);
-  return row?.enabled !== 0;
-}
-export async function setNutritionEnabled(enabled: boolean) {
-  const id = await owner();
-  await (await db()).runAsync('INSERT INTO nutrition_preferences(owner_id,enabled) VALUES (?,?) ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled', id, enabled ? 1 : 0);
-}
 export async function nutritionTarget(day: string): Promise<NutritionTarget | null> {
   const id = await owner();
   return (await db()).getFirstAsync<NutritionTarget>('SELECT * FROM nutrition_targets WHERE owner_id=? AND effective_day<=? ORDER BY effective_day DESC LIMIT 1', id, day);

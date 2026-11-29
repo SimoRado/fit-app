@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link } from 'expo-router';
 import { Linking, View } from 'react-native';
 import { TapPressable as Pressable } from './MotionPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,15 +8,7 @@ import { MOTION } from '../core/pressMotion';
 import { Text } from './LocalizedText';
 import { colors, fonts } from './theme';
 
-const linkStyle = { color: colors.accent, fontFamily: fonts.semibold, fontSize: 14, textDecorationLine: 'underline' as const };
 
-export function LegalLinks() {
-  return <View style={{ gap: 8 }}>
-    <Link href="https://cubyfit.app/terms" accessibilityRole="link" style={linkStyle}>Terms of Use</Link>
-    <Link href="https://cubyfit.app/privacy" accessibilityRole="link" style={linkStyle}>Privacy Policy</Link>
-    <Link href="https://cubyfit.app/delete-account" accessibilityRole="link" style={linkStyle}>Learn about account deletion</Link>
-  </View>;
-}
 
 const TERMS_URL = 'https://cubyfit.app/terms';
 const PRIVACY_URL = 'https://cubyfit.app/privacy';

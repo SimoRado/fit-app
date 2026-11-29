@@ -27,11 +27,39 @@
         "buildType": "apk"
       }
     },
-    "production": {
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": {
+        "CUBYFIT_ADMOB_BUILD_CHANNEL": "eas-internal",
+        "EXPO_PUBLIC_CUBYFIT_ADMOB_TESTING": "true",
+        "EXPO_PUBLIC_ADMOB_PRODUCTION_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_CLERK_APPLE_ANDROID_OAUTH_ENABLED": "true"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "testflight": {
+      "distribution": "store",
       "environment": "production",
       "autoIncrement": true,
       "env": {
-        "CUBYFIT_ADMOB_BUILD_CHANNEL": "production"
+        "CUBYFIT_ADMOB_BUILD_CHANNEL": "production",
+        "GOOGLE_ADMOB_IOS_APP_ID": "ca-app-pub-4601139935761110~4928754315",
+        "GOOGLE_ADMOB_IOS_AD_UNIT_ID": "ca-app-pub-4601139935761110/3652552853",
+        "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "appl_bIITOXMZIvQrahwfbzvLcjdtdcy"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "autoIncrement": true,
+      "env": {
+        "CUBYFIT_ADMOB_BUILD_CHANNEL": "production",
+        "GOOGLE_ADMOB_IOS_APP_ID": "ca-app-pub-4601139935761110~4928754315",
+        "GOOGLE_ADMOB_IOS_AD_UNIT_ID": "ca-app-pub-4601139935761110/3652552853",
+        "EXPO_PUBLIC_REVENUECAT_IOS_API_KEY": "appl_bIITOXMZIvQrahwfbzvLcjdtdcy"
       },
       "android": {
         "buildType": "app-bundle"
@@ -41,7 +69,9 @@
       "distribution": "internal",
       "environment": "production",
       "env": {
-        "CUBYFIT_ADMOB_BUILD_CHANNEL": "production"
+        "CUBYFIT_ADMOB_BUILD_CHANNEL": "production",
+        "CUBYFIT_ADMOB_INTERNAL_TEST_BUILD": "true",
+        "EXPO_PUBLIC_ADMOB_PRODUCTION_ADS_ENABLED": "false"
       },
       "android": {
         "buildType": "apk"

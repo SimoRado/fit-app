@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 import Storage from 'expo-sqlite/kv-store';
 import { loadAdMobNative } from './adMobNative';
 import { InterstitialManager } from './interstitialManager';
-import { androidInterstitialUnit } from './adUnit';
+import { interstitialUnit } from './adUnit';
 import { canExposeAdMobTesting, umpDebugEeaDeviceId } from './adTestingPolicy';
 
 export const admobTestingEnabled = canExposeAdMobTesting({
@@ -10,13 +11,18 @@ export const admobTestingEnabled = canExposeAdMobTesting({
   // This config is embedded in the native manifest at build time. A release
   // bundle therefore does not depend on an environment variable from Metro or
   // the developer's PC after installation.
-  internalBuild: Constants.expoConfig?.extra?.admob?.internalBuild === true,
+  internalBuild: Constants.expoConfig?.extra?.admob?.internalAdMobTestBuild === true ||
+    Constants.expoConfig?.extra?.admob?.internalBuild === true,
   productionAdsEnabled: process.env.EXPO_PUBLIC_ADMOB_PRODUCTION_ADS_ENABLED,
   productionBuild: Constants.expoConfig?.extra?.admob?.productionBuild === true,
 });
 
-const unitId = androidInterstitialUnit(
-  Constants.expoConfig?.extra?.admob?.androidInterstitialUnitId,
+const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+const unitId = interstitialUnit(
+  platform,
+  platform === 'ios'
+    ? Constants.expoConfig?.extra?.admob?.iosInterstitialUnitId
+    : Constants.expoConfig?.extra?.admob?.androidInterstitialUnitId,
   __DEV__,
   process.env.EXPO_PUBLIC_ADMOB_PRODUCTION_ADS_ENABLED === 'true',
   Constants.expoConfig?.extra?.admob?.productionBuild === true,
@@ -40,5 +46,5 @@ export const interstitialManager = new InterstitialManager(
   Date.now,
   Date.now(),
   event => { if (__DEV__) console.info('[Cubyfit ads]', event); },
-  { internalTestingEnabled: admobTestingEnabled, umpDebugTestDevice: Boolean(debugEeaTestDeviceId) },
+  { internalTestingEnabled: admobTestingEnabled, testUnitId: unitId ?? undefined, umpDebugTestDevice: Boolean(debugEeaTestDeviceId) },
 );
