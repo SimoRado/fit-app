@@ -338,6 +338,30 @@ export function KpiRow({ items }: { items: { value: string; label: string }[] })
 }
 
 /** Action-menu row (prototype `.am-b`). */
+/**
+ * Structured action row from the Habit action sheet (`.sheet .act`): rounded row, square-ish icon
+ * tile, bold label. Shared by every action sheet so they read as one family.
+ * - `tone` colours only the icon tile (ok = accent/lime, ed = blue, del = brand, danger = destructive);
+ * - `emphasis="primary"` fills the whole row with the theme's primary colour for the main action;
+ * - `detail` adds one quiet line under the label.
+ */
+export type ActionTone = 'ok' | 'ed' | 'del' | 'danger';
+export function ActionItem({ icon, label, detail, onPress, tone, emphasis, disabled = false }: { icon: VoltIcon; label: string; detail?: string; onPress: () => void; tone?: ActionTone; emphasis?: 'primary'; disabled?: boolean }) {
+  const p = usePalette();
+  const primary = emphasis === 'primary';
+  const tile = primary ? 'rgba(255,255,255,0.2)' : tone === 'ok' ? p.lime : tone === 'ed' ? p.blue : tone === 'del' ? p.g1 : tone === 'danger' ? p.danger : p.c8;
+  const glyph = primary ? p.plInk : tone === 'ok' || tone === 'ed' ? brand.ink : tone === 'del' ? p.plInk : tone === 'danger' ? p.dangerText : p.text;
+  const ink = primary ? p.plInk : tone === 'danger' ? p.danger : p.text;
+  return <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={detail} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 60, borderRadius: 16, backgroundColor: primary ? p.g1 : isLight(p) ? p.soft1 : p.card2, opacity: disabled ? 0.45 : 1, ...(primary ? { boxShadow: `0px 8px 20px -8px ${p.plGlow}` } : null) }}>
+    <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tile }}><Ionicons name={icon} size={18} color={glyph}/></View>
+    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+      <Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 15 }}>{label}</Text>
+      {!!detail && <Text style={{ color: primary ? p.plInk : p.muted, opacity: primary ? 0.8 : 1, fontFamily: fonts.medium, fontSize: 12 }}>{detail}</Text>}
+    </View>
+  </MotionPressable>;
+}
+
 export function MenuItem({ icon, label, onPress, disabled, danger }: { icon: VoltIcon; label: string; onPress: () => void; disabled?: boolean; danger?: boolean }) {
   const p = usePalette();
   return <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}

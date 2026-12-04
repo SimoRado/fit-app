@@ -24,10 +24,17 @@ import { ProMembershipCard } from '../../ui/ProMembershipCard';
 import { fonts } from '../../ui/theme';
 import { ScreenTop, cardShadow, usePalette, useEntering, type VoltIcon } from '../../ui/voltKit';
 import Animated from 'react-native-reanimated';
+import { invalidateWidgetAccount } from '../../widgets/publisher';
+import { WidgetPrivacySheet } from '../../widgets/WidgetPrivacySheet';
 
-type Sheet = 'edit' | 'goals' | 'nutrition' | 'notifications' | 'language' | 'appearance';
-type Summary = { weight: number | null; workouts: number; habits: number; streak: number; kcal: number | null; notifications: boolean };
-const sheetTitles: Record<Sheet, string> = { edit: 'Edit profile', goals: 'Goals', nutrition: 'Nutrition · Target', notifications: 'Notifications', language: 'Language', appearance: 'Personalization' };
+type Sheet = 'edit' | 'goals' | 'nutrition' | 'notifications' | 'language' | 'appearance' | 'widgets';
+type Summary = { weight: number | null; workouts: number; habits: number; streak: number; kcal: number | null; notifications: boolean; widgetData: boolean };
+const sheetTitles: Record<Sheet, string> = { edit: 'Edit profile', goals: 'Goals', nutrition: 'Nutrition · Target', notifications: 'Notifications', language: 'Language', appearance: 'Personalization', widgets: 'Home Screen Widgets' };
+const widgetSettings = {
+  en: { title: 'Home Screen Widgets', on: 'On', hidden: 'Hidden' },
+  fr: { title: 'Widgets de l’écran d’accueil', on: 'Activés', hidden: 'Masqués' },
+  ar: { title: 'أدوات الشاشة الرئيسية', on: 'مفعّلة', hidden: 'مخفية' },
+} as const;
 const num = (value: number) => Math.round(value).toLocaleString('en-US');
 
 function StatCard({ label, value }: { label: string; value: string }) {
@@ -59,7 +66,7 @@ export default function ProfileScreen() {
   const subscription = useSubscription();
   const { profile, revision, changed, language } = useApp();
   const { appearance, style } = usePersonalization();
-  const [summary, setSummary] = useState<Summary>({ weight: null, workouts: 0, habits: 0, streak: 0, kcal: null, notifications: false });
+  const [summary, setSummary] = useState<Summary>({ weight: null, workouts: 0, habits: 0, streak: 0, kcal: null, notifications: false, widgetData: true });
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -78,6 +85,7 @@ export default function ProfileScreen() {
           streak: Math.max(0, ...live.filter(habit => habit.frequency !== 'quota').map(habit => habitStreak(habit, completions, dayKey()).current)),
           kcal: target?.kcal ?? null,
           notifications: notificationsOn(new Map(preferences.map(item => [item.key, item.value]))),
+          widgetData: preferences.find(item => item.key === 'widgets:show-data')?.value !== 'false',
         });
       })
       .catch(message);
@@ -101,6 +109,7 @@ export default function ProfileScreen() {
     try {
       // Cancel this account's scheduled notifications before the session ends so
       // they never fire for the next person who signs in on this device.
+      await invalidateWidgetAccount();
       await clearAccountReminders();
       await signOut(); // The root navigator then routes back to the auth flow.
     } catch (error) { setSigningOut(false); message(error); }
@@ -113,6 +122,7 @@ export default function ProfileScreen() {
     { icon: 'notifications-outline', title: 'Notifications', value: summary.notifications ? 'On' : 'Off', onPress: () => setSheet('notifications') },
     { icon: 'globe-outline', title: 'Language', value: languageNames[language], onPress: () => setSheet('language') },
     { icon: 'color-palette-outline', title: 'Appearance', value: `${style === 'lotus' ? 'Lotus' : 'Volt'} · ${appearance === 'shore' ? 'Light' : 'Dark'}`, onPress: () => setSheet('appearance') },
+    { icon: 'apps-outline', title: widgetSettings[language].title, value: summary.widgetData ? widgetSettings[language].on : widgetSettings[language].hidden, onPress: () => setSheet('widgets') },
     ...(admobTestingEnabled ? [{ icon: 'bug-outline' as const, title: 'AdMob Testing', value: 'Internal', onPress: () => router.push('/admob-testing') }] : []),
     { icon: 'log-out-outline', title: signingOut ? 'Signing out…' : 'Sign out', onPress: confirmSignOut },
     { icon: 'trash-outline', title: 'Delete account', onPress: () => router.push('/delete-account'), danger: true },
@@ -148,13 +158,14 @@ export default function ProfileScreen() {
     </View>
     <Text style={{ color: p.muted, fontFamily: fonts.bold, fontSize: 10, letterSpacing: 0.9, textAlign: 'center', marginTop: 14 }}>DATA IS SAVED ON THIS DEVICE FIRST</Text>
 
-    <BottomSheet visible={sheet !== null} title={sheet ? sheetTitles[sheet] : ''} onClose={() => setSheet(null)}>{close => <>
+    <BottomSheet visible={sheet !== null} title={sheet === 'widgets' ? widgetSettings[language].title : sheet ? sheetTitles[sheet] : ''} onClose={() => setSheet(null)}>{close => <>
       {sheet === 'edit' && <EditProfileSheet close={close} onSaved={changed}/>}
       {sheet === 'goals' && <GoalsSheet close={close} onSaved={changed}/>}
       {sheet === 'nutrition' && <NutritionTargetsSheet close={close} onSaved={changed}/>}
       {sheet === 'notifications' && <NotificationsSheet onChanged={changed}/>}
       {sheet === 'language' && <LanguageSheet close={close}/>}
       {sheet === 'appearance' && <PersonalizationSheet/>}
+      {sheet === 'widgets' && <WidgetPrivacySheet onChanged={changed}/>}
     </>}</BottomSheet>
   </Page>;
 }

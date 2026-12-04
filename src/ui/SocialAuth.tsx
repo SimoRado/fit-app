@@ -23,17 +23,31 @@ import { appleAuthMode, appleAuthUnavailableMessage, appleAvailabilityReason, ap
 
 WebBrowser.maybeCompleteAuthSession();
 
+/**
+ * Shared geometry for every social sign-in button, so Google and Apple read as one equal pair.
+ *
+ * Apple's native ASAuthorizationAppleIDButton draws its own localized title in the system font at
+ * 43% of the button height (Apple HIG; custom Apple buttons must keep the same proportions, use
+ * Apple's official logo artwork and black/white colours only). Its typography therefore cannot be
+ * set to Cubyfit's font. Both buttons instead share one height, capsule radius, full width and
+ * 10% vertical margin; the height is the smallest that stays comfortably above Apple's 44 pt
+ * recommendation and the 48 pt touch target, which keeps Apple's title as close as allowed to
+ * Google's label. Apple is never smaller than Google (HIG: "no smaller than other sign-in buttons").
+ */
+export const socialButtonMetrics = { height: 50, radius: 25, iconSize: 20, iconGap: 10, fontSize: 16 } as const;
+
 function SocialButton({ provider, enabled, busy, onPress }: { provider: 'google' | 'apple'; enabled: boolean; busy: boolean; onPress: () => void }) {
   const label = `Continue with ${provider === 'google' ? 'Google' : 'Apple'}`;
   // Brand-recognisable buttons in every theme: white Google pill, black Apple pill.
   const googleInk = '#1F2937';
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy || !enabled }} disabled={busy || !enabled} onPress={onPress} style={({ pressed }) => ({ minHeight: 54, borderWidth: provider === 'google' ? 1.5 : 1, borderColor: provider === 'google' ? colors.borderStrong : colors.light ? '#000000' : colors.borderStrong, borderRadius: 999, backgroundColor: provider === 'apple' ? '#000000' : '#FFFFFF', flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center', opacity: enabled ? 1 : .5, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
-    {provider === 'google' ? <GoogleLogo/> : <Ionicons name="logo-apple" size={21} color="#FFFFFF"/>}<Text style={{ color: provider === 'google' ? googleInk : '#FFFFFF', fontSize: 15.5, fontFamily: fonts.bold }}>{busy ? 'Connecting…' : label}</Text>
+  const m = socialButtonMetrics;
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy || !enabled }} disabled={busy || !enabled} onPress={onPress} style={({ pressed }) => ({ minHeight: m.height, paddingHorizontal: 16, borderWidth: provider === 'google' ? 1.5 : 1, borderColor: provider === 'google' ? colors.borderStrong : colors.light ? '#000000' : colors.borderStrong, borderRadius: m.radius, backgroundColor: provider === 'apple' ? '#000000' : '#FFFFFF', flexDirection: 'row', gap: m.iconGap, alignItems: 'center', justifyContent: 'center', opacity: enabled ? 1 : .5, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
+    {provider === 'google' ? <GoogleLogo/> : <Ionicons name="logo-apple" size={m.iconSize + 1} color="#FFFFFF"/>}<Text numberOfLines={1} style={{ flexShrink: 1, color: provider === 'google' ? googleInk : '#FFFFFF', fontSize: m.fontSize, fontFamily: fonts.bold, includeFontPadding: false }}>{busy ? 'Connecting…' : label}</Text>
   </Pressable>;
 }
 
 function GoogleLogo() {
-  return <Svg width={20} height={20} viewBox="0 0 48 48" accessible={false}>
+  return <Svg width={socialButtonMetrics.iconSize} height={socialButtonMetrics.iconSize} viewBox="0 0 48 48" accessible={false}>
     <Path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
     <Path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
     <Path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
@@ -157,7 +171,7 @@ export function SocialAuth({ legalAccepted: externalLegal, onLegalChange, showLe
     {showLegal && <SignupLegalChoice checked={legalAccepted} onChange={setLegalAccepted}/>}
     {(Platform.OS === 'android' || Platform.OS === 'ios') && <SocialButton provider="google" enabled={legalAccepted && canStartGoogleOAuth(runtime.kind, busy !== null, clerkConfigured)} busy={busy === 'google'} onPress={() => void start('google')}/>}
     {applePresentation === 'browser' && <SocialButton provider="apple" enabled={legalAccepted && busy === null} busy={busy === 'apple'} onPress={() => void start('apple')}/>}
-    {applePresentation === 'native' && <AppleAuthentication.AppleAuthenticationButton buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE} buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK} cornerRadius={28} style={{ height: 56, width: '100%', opacity: legalAccepted ? 1 : .5 }} onPress={() => void start('apple')}/>}
+    {applePresentation === 'native' && <AppleAuthentication.AppleAuthenticationButton buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE} buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK} cornerRadius={socialButtonMetrics.radius} style={{ height: socialButtonMetrics.height, width: '100%', opacity: legalAccepted ? 1 : .5 }} onPress={() => void start('apple')}/>}
     {applePresentation === 'unavailable' && <SocialButton provider="apple" enabled={false} busy={false} onPress={() => void start('apple')}/>}
     {appleUnavailableMessage && <Text style={{ color: colors.muted, fontSize: 12 }}>{appleUnavailableMessage}</Text>}
     {!clerkConfigured && <Text style={{ color: colors.muted, fontSize: 12 }}>Social sign-in is not configured in this build. Email sign-in remains available.</Text>}

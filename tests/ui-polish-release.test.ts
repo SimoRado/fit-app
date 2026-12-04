@@ -219,7 +219,8 @@ describe('Bottom navigation is opaque', () => {
   it('the floating tab bar keeps its pill shape and uses that surface (no blur layer)', () => {
     const tabs = source('src/app/(tabs)/_layout.tsx');
     expect(tabs).toContain('backgroundColor: palette.navBackground');
-    expect(tabs).toContain('borderRadius: 28');
+    // Pill radius now follows the responsive bar height (see tabBarLayout: radius = height / 2).
+    expect(tabs).toContain('borderRadius: layout.radius');
     expect(tabs).toContain('zIndex: 20, elevation: 20');
     expect(tabs).not.toMatch(/BlurView|expo-blur/);
   });

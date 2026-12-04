@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
-import { router, usePathname, useRoute } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { router, useNavigation, usePathname, useRoute } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getActiveLanguage, localize } from '../core/i18n';
@@ -13,6 +13,7 @@ import { useReducedMotion, useTabMotion } from './motion';
 import { PageReveal } from './PageReveal';
 import { MotionPressable } from './MotionPressable';
 import { PageBackground, candyStyle } from './LotusArt';
+import { useKeyboardAvoidance } from './useKeyboardAvoidance';
 
 export const styles = {
   get page() { return { flex: 1 as const, backgroundColor: colors.bg }; },
@@ -38,7 +39,12 @@ export function AngularBackground({ color = colors.card, border = colors.border,
 
 const tabRouteNames: ReadonlySet<string> = new Set(['index', 'workouts', 'nutrition', 'habits', 'progress', 'profile']);
 
-export function Page({ title, children, headerAction, eyebrow, headerContent, footer, onBack }: { title: string; children: React.ReactNode; headerAction?: React.ReactNode; eyebrow?: string; headerContent?: React.ReactNode; footer?: React.ReactNode; onBack?: () => void }) {
+/**
+ * `footerAccessory` renders inside the docked footer, directly above the footer buttons (e.g. the live
+ * workout rest timer). It stays visible at every scroll position, and the scroll content's bottom
+ * padding follows the footer's measured height so the last item is never hidden behind it.
+ */
+export function Page({ title, children, headerAction, eyebrow, headerContent, footer, footerAccessory, onBack }: { title: string; children: React.ReactNode; headerAction?: React.ReactNode; eyebrow?: string; headerContent?: React.ReactNode; footer?: React.ReactNode; footerAccessory?: React.ReactNode; onBack?: () => void }) {
   const { language } = useApp();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -82,25 +88,43 @@ export function Page({ title, children, headerAction, eyebrow, headerContent, fo
       </View>}
       {titleNode}
     </View>;
+  // Conditional keyboard avoidance: the page is never resized or shifted when the keyboard opens.
+  // The scroll content only gains room for the covered area and scrolls the minimum distance when the
+  // focused input would be hidden; the docked footer rides on top of the keyboard.
+  const navigation = useNavigation();
+  const containerRef = useRef<React.ComponentRef<typeof View>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const footerHeight = useRef(0);
+  const [footerSpace, setFooterSpace] = useState(0);
+  const keyboard = useKeyboardAvoidance({ containerRef, scrollRef, footerHeight, isActive: () => navigation.isFocused() });
+  // Status-bar scrim: invisible at rest (the page background shows through as before) and faded in by
+  // the native driver once content scrolls under the status bar, so scrolled text never collides with it.
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const onScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }), [scrollY]);
+  const scrimOpacity = useMemo(() => scrollY.interpolate({ inputRange: [0, Math.max(8, insets.top)], outputRange: [0, 0.94], extrapolate: 'clamp' }), [scrollY, insets.top]);
   // Transparent so the fixed graffiti layer shows through, like the prototype's `.screen` over `.viewport::before`.
-  const pageContent = <ScrollView style={[styles.page, { backgroundColor: 'transparent' }]} automaticallyAdjustKeyboardInsets contentContainerStyle={[styles.content, { paddingHorizontal: spacing.screen, paddingTop: insets.top + 4, paddingBottom: Math.max(insets.bottom, 16) + (tabRoute ? 96 : footer ? 104 : 42), direction: language === 'ar' ? 'rtl' : 'ltr' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+  const pageContent = <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} style={[styles.page, { backgroundColor: 'transparent' }]} contentContainerStyle={[styles.content, { paddingHorizontal: spacing.screen, paddingTop: insets.top + 4, paddingBottom: Math.max(Math.max(insets.bottom, 16) + (tabRoute ? 96 : footer ? 104 : 42), footer ? footerSpace + 20 : 0), direction: language === 'ar' ? 'rtl' : 'ltr' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         {(!!title || showBack || headerAction || headerContent) && header}
         {children}
-      </ScrollView>;
-  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        {keyboard.inset > 0 && <View pointerEvents="none" style={{ height: keyboard.inset }}/>}
+      </Animated.ScrollView>;
+  return <View ref={containerRef} style={{ flex: 1, backgroundColor: colors.bg }}>
     <PageBackground fade={pathname !== '/onboarding'}/>
     <View style={{ flex: 1 }}>
       {tabRoute ? <PageReveal sequence={revealActive ? transition.sequence : 0}>{pageContent}</PageReveal> : pageContent}
     </View>
-    {/* The fixed page background already covers the status area. Keeping a second SVG scene here
+    {/* Plain-colour status-bar scrim (fades in only after scrolling). Keeping a second SVG scene here
         made every mounted tab paint its decoration twice on a palette change. */}
-    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, overflow: 'hidden' }}/>
-    {/* Prototype `.dock`: sticky bottom actions above the system navigation area. */}
-    {footer && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, overflow: 'hidden', backgroundColor: colors.bg, opacity: scrimOpacity }}/>
+    {/* Prototype `.dock`: sticky bottom actions above the system navigation area (and above the keyboard). */}
+    {footer && <Animated.View onLayout={event => { const height = event.nativeEvent.layout.height; footerHeight.current = height; setFooterSpace(current => Math.abs(current - height) < 1 ? current : height); }} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, transform: [{ translateY: keyboard.footerShift }] }}>
       <View pointerEvents="none" style={{ height: 22, opacity: 0.9 }}><View style={{ flex: 1, backgroundColor: colors.bg, opacity: 0.35 }}/></View>
-      <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: spacing.screen, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 12) + 4, backgroundColor: colors.bg, direction: language === 'ar' ? 'rtl' : 'ltr' }}>{footer}</View>
-    </View>}
-  </KeyboardAvoidingView>;
+      {/* Kept mounted while the screen offers an accessory slot, so its content can play exit animations. */}
+      {footerAccessory !== undefined ? <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: spacing.screen, backgroundColor: colors.bg, direction: language === 'ar' ? 'rtl' : 'ltr' }}>{footerAccessory}</View> : null}
+      {/* With the keyboard open the home-indicator inset is under the keyboard, so it is not reserved. */}
+      <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: spacing.screen, paddingTop: 8, paddingBottom: keyboard.inset > 0 ? 10 : Math.max(insets.bottom, 12) + 4, backgroundColor: colors.bg, direction: language === 'ar' ? 'rtl' : 'ltr' }}>{footer}</View>
+    </Animated.View>}
+  </View>;
 }
 
 export function Card({ children, accent = false }: { children: React.ReactNode; accent?: boolean }) {

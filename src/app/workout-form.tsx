@@ -3,7 +3,7 @@ import { DateField } from '../ui/DateField';
 import { Alert, View } from 'react-native';
 import { TapPressable as Pressable } from '../ui/MotionPressable';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeOut, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { router, useLocalSearchParams } from 'expo-router';
 import { localize } from '../core/i18n';
 import { Text } from '../ui/LocalizedText';
@@ -21,10 +21,10 @@ import { activeExerciseIndex, formatPreviousSet, previousPerformance, removeAt, 
 import { moveInList } from '../core/gymSchedule';
 import { useReducedMotion } from '../ui/motion';
 import { colors, fonts, brand } from '../ui/theme';
-import { CircleButton, EmptyAction, MenuItem, StatTrio, usePalette } from '../ui/voltKit';
+import { ActionItem, CircleButton, EmptyAction, MenuItem, StatTrio, usePalette } from '../ui/voltKit';
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
 import { interstitialManager } from '../services/adMob';
-import { REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt } from '../core/restTimer';
+import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt } from '../core/restTimer';
 
 const blankSet = (): DraftSet => ({ id: uid(), reps: '', weight: '', duration: '', note: '', completed: false });
 const emptyDraft = (): WorkoutDraft => ({ original: null, name: '', day: dayKey(), start: localTime(), duration: '', notes: '', completed: false, items: [], sessionStatus: 'draft', elapsedSeconds: 0, runningSinceMs: null, pausedSinceMs: null, pausedSeconds: 0, finishedAtMs: null });
@@ -411,6 +411,9 @@ export default function WorkoutForm() {
   return <Page title={live ? '' : draft.original?.completed ? 'Edit workout' : 'Log workout'}
     headerContent={live ? <LiveTimer timer={timerState(draft)}/> : undefined}
     headerAction={live && ready ? <Pressable accessibilityRole="button" accessibilityLabel="Finish workout" onPress={() => setFinishing(true)} style={({ pressed }) => ({ minWidth: 72, minHeight: 36, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.g2 === brand.ink ? brand.ink : colors.g1, transform: [{ scale: pressed ? 0.95 : 1 }] })}><Text style={{ color: colors.g2 === brand.ink ? '#FFFFFF' : colors.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Finish</Text></Pressable> : undefined}
+    // Rest timer docked directly above "+ Exercise" / "Complete": visible at every scroll position.
+    // `restEndsAt` stays the single source of truth; the slot only decides where it is drawn.
+    footerAccessory={ready && live ? restEndsAt !== null ? <RestTimer endsAt={restEndsAt} onAdjust={delta => setRestEndsAt(value => value === null ? null : adjustRestEndsAt(value, delta, currentTimestamp()))} onSkip={() => setRestEndsAt(null)}/> : null : undefined}
     footer={ready ? <>
       <View style={{ flex: 1 }}><Button title="+ Exercise" kind="ghost" disabled={!exercisesReady} onPress={() => { setEditingExercise(null); setPicker(true); }}/></View>
       <View style={{ flex: 1.3 }}><Button title={live ? '✓  Complete' : saving ? 'Saving…' : 'Save workout'} disabled={saving} onPress={() => setFinishing(true)}/></View>
@@ -475,9 +478,6 @@ export default function WorkoutForm() {
       </Card>}
       {!live && (draft.original?.completed ? <Button title="Discard changes" kind="ghost" disabled={saving} onPress={() => router.back()}/> : <Button title="Discard changes" kind="ghost" disabled={saving} onPress={() => confirm('Discard workout changes?', () => router.back(), 'This removes unsaved changes only.', 'Discard')}/>)}
 
-      {/* Rest timer chip, floating above the dock. */}
-      {restEndsAt !== null && <RestTimer endsAt={restEndsAt} onAdjust={delta => setRestEndsAt(value => value === null ? null : adjustRestEndsAt(value, delta, currentTimestamp()))} onSkip={() => setRestEndsAt(null)}/>}
-
       <BottomSheet stableHeight="88%" visible={picker} title={editingExercise !== null ? 'Replace exercise' : 'Add exercise'} onClose={() => setPicker(false)}>{close => <>
         <ExerciseBrowser selectedIds={new Set(draft.items.filter((_, index) => index !== editingExercise).map(item => item.exerciseId))} onSelect={exercise => pickExercise(exercise, close)}/>
         <Field label="Custom exercise name" value={custom} onChangeText={setCustom}/><Button title="Create custom exercise" kind="ghost" disabled={!custom.trim()} onPress={() => createCustom(close)}/>
@@ -490,20 +490,36 @@ export default function WorkoutForm() {
         <MenuItem icon="trash-outline" label="Remove exercise" danger onPress={() => { const index = exerciseMenu; close(() => removeItem(index)); }}/>
       </View>}</BottomSheet>
 
-      <BottomSheet visible={finishing} title={live ? 'Finish workout?' : 'Save workout'} onClose={() => setFinishing(false)}>{close => <>
-        <StatTrio items={[{ label: 'Sets', value: `${totals.doneSets}/${totals.totalSets}` }, { label: 'Volume', value: `${Math.round(totals.volume).toLocaleString()} kg` }, { label: 'Exercises', value: String(totals.exercises) }]}/>
-        {live && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={styles.muted}>Active time</Text><LiveTimer timer={timerState(currentDraft)} size={18}/></View>}
-        <Text style={styles.muted}>Only completed sets count toward workout statistics and records.{live && totals.doneSets < totals.totalSets ? ` ${totals.totalSets - totals.doneSets} set${totals.totalSets - totals.doneSets === 1 ? ' is' : 's are'} not checked yet.` : ''}</Text>
-        <Button title={saving ? 'Saving…' : live ? 'Finish workout' : 'Save workout'} disabled={saving} onPress={async () => { if (live) await finishLiveWorkout(close); else { const result = await saveManual(); if (result) close(() => { router.back(); if (result.completedWorkoutId) interstitialManager.afterWorkoutSaved(result.completedWorkoutId); }); } }}/>
-        {live && <Button title="Save and Exit" kind="ghost" disabled={saving} onPress={() => close(() => { void saveAndExit(); })}/>}
-        {live && <Button title="Discard workout" kind="danger" disabled={saving} onPress={() => close(discardWorkout)}/>}
-        <Button title="Keep training" kind="ghost" onPress={() => close()}/>
-      </>}</BottomSheet>
+      {/* Finish sheet in the Habit action-sheet language: stats, one quiet status line, then structured
+          action rows (primary / secondary / destructive / neutral). Same four actions and handlers. */}
+      <BottomSheet visible={finishing} title={live ? 'Finish workout?' : 'Save workout'} onClose={() => setFinishing(false)}>{close => {
+        const unchecked = totals.totalSets - totals.doneSets;
+        const finishPress = async () => { if (live) await finishLiveWorkout(close); else { const result = await saveManual(); if (result) close(() => { router.back(); if (result.completedWorkoutId) interstitialManager.afterWorkoutSaved(result.completedWorkoutId); }); } };
+        return <View style={{ gap: 12 }}>
+          <StatTrio items={[{ label: 'Sets', value: `${totals.doneSets}/${totals.totalSets}` }, { label: 'Volume', value: `${Math.round(totals.volume).toLocaleString()} kg` }, { label: 'Exercises', value: String(totals.exercises) }]}/>
+          <View style={{ gap: 8, paddingHorizontal: 2 }}>
+            {live && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="time-outline" size={16} color={colors.muted}/>
+              <Text style={{ color: colors.muted, fontFamily: fonts.semibold, fontSize: 13.5 }}>Active time</Text>
+              <LiveTimer timer={timerState(currentDraft)} size={16}/>
+            </View>}
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+              <Ionicons name="information-circle-outline" size={16} color={colors.muted} style={{ marginTop: 1 }}/>
+              <Text style={{ flex: 1, color: colors.muted, fontSize: 13, lineHeight: 19 }}>Only completed sets count toward workout statistics and records.{live && unchecked > 0 ? ` ${unchecked} set${unchecked === 1 ? ' is' : 's are'} not checked yet.` : ''}</Text>
+            </View>
+          </View>
+          <View style={{ gap: 6 }}>
+            <ActionItem icon="checkmark-done" emphasis="primary" label={saving ? 'Saving…' : live ? 'Finish workout' : 'Save workout'} disabled={saving} onPress={() => { void finishPress(); }}/>
+            {live && <ActionItem icon="exit-outline" tone="ed" label="Save and Exit" detail="Keep this session to resume later" disabled={saving} onPress={() => close(() => { void saveAndExit(); })}/>}
+            {live && <ActionItem icon="trash-outline" tone="danger" label="Discard workout" disabled={saving} onPress={() => close(discardWorkout)}/>}
+            <ActionItem icon="play" label="Keep training" onPress={() => close()}/>
+          </View>
+        </View>;
+      }}</BottomSheet>
     </>}
   </Page>;
 }
 
-/** Floating rest countdown (`absolute` end time, so it never drifts on re-render). */
 /** Self-ticking elapsed workout time; only this text re-renders each second. */
 function LiveTimer({ timer, size = 42 }: { timer: WorkoutTimerState; size?: number }) {
   const [now, setNow] = useState(currentTimestamp);
@@ -519,6 +535,7 @@ function LiveTimer({ timer, size = 42 }: { timer: WorkoutTimerState; size?: numb
   return <Text accessibilityRole="timer" accessibilityLabel={`Elapsed ${text}`} style={{ textAlign: 'center', color: colors.text, fontFamily: fonts.displayHeavy, fontSize, lineHeight: Math.round(fontSize * 1.15), letterSpacing: size >= 40 ? -1.2 : 0, fontVariant: ['tabular-nums'] }}>{text}</Text>;
 }
 
+/** Docked rest countdown (`absolute` end time, so it never drifts on re-render or in the background). */
 function RestTimer({ endsAt, onAdjust, onSkip }: { endsAt: number; onAdjust: (delta: number) => void; onSkip: () => void }) {
   const p = usePalette();
   const [now, setNow] = useState(currentTimestamp);
@@ -530,8 +547,16 @@ function RestTimer({ endsAt, onAdjust, onSkip }: { endsAt: number; onAdjust: (de
   const seconds = restRemaining(endsAt, now);
   const reduced = useReducedMotion();
   const done = seconds <= 0;
+  // At zero, "Rest over" is shown briefly, then the timer dismisses itself and releases its space.
+  const skipRef = useRef(onSkip);
+  useEffect(() => { skipRef.current = onSkip; });
+  useEffect(() => {
+    if (!done) return;
+    const hold = setTimeout(() => skipRef.current(), REST_OVER_HOLD_MS);
+    return () => clearTimeout(hold);
+  }, [done, endsAt]);
   const chip = { width: 34, height: 34, borderRadius: 17, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: 'rgba(255,255,255,0.14)' };
-  return <Animated.View entering={reduced ? undefined : FadeInDown.duration(220)} exiting={reduced ? undefined : FadeOut.duration(160)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingVertical: 8, paddingLeft: 16, paddingRight: 8, borderRadius: 22, backgroundColor: done ? p.lime : p.heroCard }}>
+  return <Animated.View entering={reduced ? undefined : FadeInDown.duration(240)} exiting={reduced ? undefined : FadeOutDown.duration(200)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, minHeight: 50, paddingVertical: 8, paddingLeft: 16, paddingRight: 8, borderRadius: 22, backgroundColor: done ? p.lime : p.heroCard }}>
     <Ionicons name={done ? 'notifications' : 'timer-outline'} size={18} color={done ? brand.ink : '#FFFFFF'}/>
     <Text accessibilityLiveRegion="polite" style={{ flex: 1, color: done ? brand.ink : '#FFFFFF', fontFamily: fonts.displayHeavy, fontSize: 18, fontVariant: ['tabular-nums'] }}>{done ? 'Rest over' : `Rest ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}</Text>
     {!done && <Pressable accessibilityRole="button" accessibilityLabel="Rest 15 seconds less" onPress={() => onAdjust(-15)} style={chip}><Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 11 }}>−15</Text></Pressable>}

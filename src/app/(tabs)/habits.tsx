@@ -23,7 +23,7 @@ import { BottomSheet } from '../../ui/BottomSheet';
 import { fonts, brand } from '../../ui/theme';
 import { reconcileReminders } from '../../services/reminders';
 import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
-import { CircleButton, EmptyAction, MiniBar, SectionLink, isLight, usePalette, type VoltIcon } from '../../ui/voltKit';
+import { ActionItem, CircleButton, EmptyAction, MiniBar, SectionLink, isLight, usePalette } from '../../ui/voltKit';
 import { CubyMark } from '../../ui/CubyMark';
 import { HabitEditor } from '../../ui/HabitEditor';
 import { HabitGlyph, groupColors } from '../../ui/HabitVisuals';
@@ -487,12 +487,3 @@ function ManageSheet({ open, habits, onClose, onEdit }: { open: boolean; habits:
 }
 
 /** `.am-b` — action menu item. */
-function ActionItem({ icon, label, onPress, tone, disabled = false }: { icon: VoltIcon; label: string; onPress: () => void; tone?: 'ok' | 'ed' | 'del'; disabled?: boolean }) {
-  const p = usePalette();
-  const bg = tone === 'ok' ? p.lime : tone === 'ed' ? p.blue : tone === 'del' ? p.g1 : p.c8;
-  const fg = tone === 'ok' || tone === 'ed' ? brand.ink : tone === 'del' ? p.plInk : p.text;
-  return <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: isLight(p) ? p.soft1 : p.card2, opacity: disabled ? 0.45 : 1 }}>
-    <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: bg }}><Ionicons name={icon} size={18} color={fg}/></View>
-    <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 15 }}>{label}</Text>
-  </MotionPressable>;
-}

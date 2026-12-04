@@ -12,6 +12,8 @@ export const DEFAULT_REST_SECONDS = 90;
 export const MIN_REST_SECONDS = 15;
 export const MAX_REST_SECONDS = 600;
 export const REST_PRESETS = [30, 60, 90, 120, 180, 300] as const;
+/** How long "Rest over" stays on screen before the timer dismisses itself (Skip/OK closes it at once). */
+export const REST_OVER_HOLD_MS = 4_000;
 /** The active interval never drops below 5 s left or grows beyond 15 min. */
 const MIN_REMAINING_MS = 5_000;
 const MAX_REMAINING_MS = 15 * 60_000;

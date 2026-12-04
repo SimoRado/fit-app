@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -16,6 +16,7 @@ import { TabMotionProvider, useReducedMotion, useTabMotion } from '../../ui/moti
 import { candyStyle } from '../../ui/LotusArt';
 import type { Palette } from '../../ui/theme';
 import { reconcilePendingTabKey, visualTabKey } from '../../core/tabSelection';
+import { tabBarLayout, type TabBarLayout } from '../../core/tabBarLayout';
 
 const items: Record<string, { label: Key; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
   index: { label: 'home', icon: 'home-outline' },
@@ -25,15 +26,16 @@ const items: Record<string, { label: Key; icon: React.ComponentProps<typeof Ioni
   progress: { label: 'progress', icon: 'bar-chart-outline' },
 };
 
-function AnimatedTab({ title, icon, selected, width, palette, activeText, activeIcon, inactiveText, onPress, onLongPress }: { title: string; icon: React.ComponentProps<typeof Ionicons>['name']; selected: boolean; width: number; palette: Readonly<Palette>; activeText: string; activeIcon: string; inactiveText: string; onPress: () => void; onLongPress: () => void }) {
+function AnimatedTab({ title, icon, selected, layout, palette, activeText, activeIcon, inactiveText, onPress, onLongPress }: { title: string; icon: React.ComponentProps<typeof Ionicons>['name']; selected: boolean; layout: TabBarLayout; palette: Readonly<Palette>; activeText: string; activeIcon: string; inactiveText: string; onPress: () => void; onLongPress: () => void }) {
   const progress = useSharedValue(selected ? 1 : 0);
   const pressed = useSharedValue(1);
   const reduced = useReducedMotion();
   useEffect(() => {
     progress.value = reduced ? (selected ? 1 : 0) : withTiming(selected ? 1 : 0, { duration: TAB_SELECTION_DURATION_MS, easing: Easing.out(Easing.cubic) });
   }, [progress, reduced, selected]);
+  const { inactiveWidth, activeWidth, labelMaxWidth, iconSize, fontSize } = layout;
   const tabStyle = useAnimatedStyle(() => ({
-    width: interpolate(progress.value, [0, 1], [width, width * 2.7]),
+    width: interpolate(progress.value, [0, 1], [inactiveWidth, activeWidth]),
     gap: interpolate(progress.value, [0, 1], [0, 6]),
     transform: [{ scale: pressed.value }],
   }));
@@ -41,7 +43,7 @@ function AnimatedTab({ title, icon, selected, width, palette, activeText, active
   const fillStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const labelStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
-    maxWidth: interpolate(progress.value, [0, 1], [0, Math.max(0, width * 2.7 - 49)]),
+    maxWidth: interpolate(progress.value, [0, 1], [0, labelMaxWidth]),
     // Space between the icon and the selected label; collapses with the label.
     marginStart: interpolate(progress.value, [0, 1], [0, 7]),
     transform: [{ translateX: interpolate(progress.value, [0, 1], [-5, 0]) }],
@@ -52,8 +54,8 @@ function AnimatedTab({ title, icon, selected, width, palette, activeText, active
       onPressIn={() => { pressed.set(reduced ? 1 : withTiming(0.98, { duration: PRESS_IN_DURATION_MS, easing: Easing.out(Easing.quad) })); }}
       onPressOut={() => { pressed.set(reduced ? 1 : withTiming(1, { duration: PRESS_OUT_DURATION_MS, easing: Easing.out(Easing.quad) })); }}
       style={{ width: '100%', height: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={icon} size={20} color={selected ? activeIcon : inactiveText}/>
-      <Animated.Text numberOfLines={1} style={[{ color: selected ? activeText : inactiveText, fontFamily: fonts.bold, fontSize: 12, includeFontPadding: false, overflow: 'hidden' }, labelStyle]}>{title}</Animated.Text>
+      <Ionicons name={icon} size={iconSize} color={selected ? activeIcon : inactiveText}/>
+      <Animated.Text numberOfLines={1} style={[{ color: selected ? activeText : inactiveText, fontFamily: fonts.bold, fontSize, includeFontPadding: false, overflow: 'hidden' }, labelStyle]}>{title}</Animated.Text>
     </Pressable>
   </Animated.View>;
 }
@@ -64,8 +66,8 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { reveal } = useTabMotion();
-  const barWidth = Math.min(width - 24, 540);
-  const tabBaseWidth = Math.max(30, (barWidth - 10 - 16) / (5 + 1.7));
+  const labels = useMemo(() => Object.values(items).map(item => t(language, item.label)), [language]);
+  const layout = useMemo(() => tabBarLayout(width, labels), [width, labels]);
   const light = appearance === 'shore';
   const committedKey = state.routes[state.index]?.key;
   const [pendingKey, setPendingKey] = useState<string | null>(null);
@@ -78,21 +80,21 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
     return undefined;
   }, [committedKey]);
   useEffect(() => () => { if (pendingTimeout.current) clearTimeout(pendingTimeout.current); }, []);
-  // Prototype `.tabs`: 12px inset, 5px padding, 28px radius, 44px tabs, active tab flex 2.7.
+  // Prototype `.tabs` floating pill; geometry comes from `tabBarLayout` (window width, labels), never one device.
   // Keep the navigator chrome above tab-page ScrollViews and their animated
   // content. Explicit stacking is needed on iOS when a tab screen has a
   // transformed PageReveal ancestor; Android also uses elevation for parity.
-  return <View style={{ position: 'absolute', zIndex: 20, elevation: 20, bottom: 12 + insets.bottom, left: 12, right: 12, maxWidth: 540, alignSelf: 'center', height: 54, padding: 5, borderRadius: 28, backgroundColor: palette.navBackground, borderWidth: light && palette.style === 'lotus' ? 0 : 1,  borderColor: light ? 'rgba(11,20,70,0.05)' : 'rgba(255,255,255,0.07)',
+  return <View style={{ position: 'absolute', zIndex: 20, elevation: 20, bottom: 12 + insets.bottom, left: layout.left, width: layout.width, height: layout.height, padding: layout.padding, borderRadius: layout.radius, backgroundColor: palette.navBackground, borderWidth: light && palette.style === 'lotus' ? 0 : 1,  borderColor: light ? 'rgba(11,20,70,0.05)' : 'rgba(255,255,255,0.07)',
     // Lotus `.tabs`: 0 12px 32px rgba(42,9,80,.14), 0 0 0 1px rgba(42,9,80,.04), 0 22px 46px -10px rgba(185,138,240,.55)
     boxShadow: palette.style === 'volt' ? (light ? '0px 10px 26px rgba(11,20,70,0.14)' : '0px 10px 26px rgba(0,0,0,0.55)') : light ? '0px 12px 32px rgba(42,9,80,0.14), 0px 0px 0px 1px rgba(42,9,80,0.04), 0px 22px 46px -10px rgba(185,138,240,0.55)' : '0px 12px 32px rgba(0,0,0,0.55), 0px 18px 40px -14px rgba(226,110,229,0.25)' }}>
-    <View style={{ flex: 1, flexDirection: language === 'ar' ? 'row-reverse' : 'row', gap: 4 }}>
+    <View style={{ flex: 1, flexDirection: language === 'ar' ? 'row-reverse' : 'row', gap: layout.gap }}>
       {state.routes.map((route, index) => {
         const item = items[route.name];
         if (!item) return null;
         const visualKey = visualTabKey(committedKey, pendingKey);
         const active = visualKey === route.key || (state.routes[state.index]?.name === 'profile' && route.name === 'index');
         const title = t(language, item.label);
-        return <AnimatedTab key={route.key} title={title} icon={item.icon} selected={active} width={tabBaseWidth} palette={palette} activeText={palette.navActiveText} activeIcon={palette.navActiveIcon} inactiveText={palette.muted}
+        return <AnimatedTab key={route.key} title={title} icon={item.icon} selected={active} layout={layout} palette={palette} activeText={palette.navActiveText} activeIcon={palette.navActiveIcon} inactiveText={palette.muted}
           onPress={() => {
             const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (state.index !== index && !event.defaultPrevented) {

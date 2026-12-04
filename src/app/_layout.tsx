@@ -15,6 +15,7 @@ import { setActiveLanguage } from '../core/i18n';
 import { AppFonts } from '../ui/fonts';
 import { MotionProvider, useFormScreenAnimation, useStackAnimation } from '../ui/motion';
 import { SubscriptionProvider } from '../state/subscriptions';
+import { motivationScreenOptions } from '../ui/screenOptions';
 import { AdEligibilityBridge } from '../state/AdEligibilityBridge';
 import { SyncProvider } from '../state/sync';
 import { clearAccountReminders } from '../services/reminders';
@@ -30,6 +31,8 @@ import { accessDestination } from '../core/accessGate';
 import { allowsClerkPublishableKey, usesExpectedConvexDeployment, validateCubyfitAuthConfiguration } from '../core/productionConfig';
 import { dayKey } from '../core/date';
 import { TERMS_VERSION } from '../../shared/legalVersions';
+import { WidgetBridge } from '../widgets/WidgetBridge';
+import { invalidateWidgetAccount } from '../widgets/publisher';
 
 function RenderError({ retry }: { error: Error; retry: () => Promise<void> }) {
   const { palette } = useVoltTheme();
@@ -103,6 +106,7 @@ function LocalAccount({ userId, children }: { userId: string; children: React.Re
 }
 
 function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
+  const { userId } = useAuth();
   const stackAnimation = useStackAnimation();
   const formAnimation = useFormScreenAnimation();
   const { palette } = useVoltTheme();
@@ -115,7 +119,7 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
   const hold = destination === '/age-hold';
   const needsAgreement = destination === '/legal-agreements';
   const appAllowed = destination === '/(tabs)';
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.bg }, ...stackAnimation }}>
+  return <>{appAllowed && userId && <WidgetBridge userId={userId}/>}<Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.bg }, ...stackAnimation }}>
     <Stack.Protected guard={false}><Stack.Screen name="(auth)"/></Stack.Protected>
     <Stack.Protected guard={signedIn}><Stack.Screen name="index"/><Stack.Screen name="cloud-sync"/><Stack.Screen name="delete-account"/></Stack.Protected>
     <Stack.Protected guard={destination === '/onboarding'} redirectTo={destination}><Stack.Screen name="onboarding"/></Stack.Protected>
@@ -126,9 +130,9 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
       <Stack.Screen name="habit-form" options={formAnimation}/><Stack.Screen name="habit-history"/><Stack.Screen name="workout-form" options={formAnimation}/>
       <Stack.Screen name="routine-form" options={formAnimation}/><Stack.Screen name="weight"/><Stack.Screen name="weight-form" options={formAnimation}/>
       <Stack.Screen name="measurement-form" options={formAnimation}/><Stack.Screen name="mission-form" options={formAnimation}/><Stack.Screen name="missions"/>
-      <Stack.Screen name="motivation"/><Stack.Screen name="reminders"/><Stack.Screen name="account"/><Stack.Screen name="premium-test"/><Stack.Screen name="paywall" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}/><Stack.Screen name="admob-testing"/>
+      <Stack.Screen name="motivation" options={motivationScreenOptions}/><Stack.Screen name="reminders"/><Stack.Screen name="account"/><Stack.Screen name="premium-test"/><Stack.Screen name="paywall" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}/><Stack.Screen name="admob-testing"/>
     </Stack.Protected>
-  </Stack>;
+  </Stack></>;
 }
 
 function AuthStack() {
@@ -141,7 +145,7 @@ function AuthStack() {
       <Stack.Screen name="habit-form"/><Stack.Screen name="habit-history"/><Stack.Screen name="workout-form"/>
       <Stack.Screen name="routine-form"/><Stack.Screen name="weight"/><Stack.Screen name="weight-form"/>
       <Stack.Screen name="measurement-form"/><Stack.Screen name="mission-form"/><Stack.Screen name="missions"/>
-      <Stack.Screen name="motivation"/><Stack.Screen name="reminders"/><Stack.Screen name="account"/><Stack.Screen name="premium-test"/><Stack.Screen name="paywall" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}/><Stack.Screen name="cloud-sync"/><Stack.Screen name="delete-account"/><Stack.Screen name="admob-testing"/>
+      <Stack.Screen name="motivation" options={motivationScreenOptions}/><Stack.Screen name="reminders"/><Stack.Screen name="account"/><Stack.Screen name="premium-test"/><Stack.Screen name="paywall" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}/><Stack.Screen name="cloud-sync"/><Stack.Screen name="delete-account"/><Stack.Screen name="admob-testing"/>
     </Stack.Protected>
   </Stack>;
 }
@@ -155,7 +159,7 @@ function Navigator() {
   const cleanupBusy = useRef(false);
   const currentDeletion = useQuery(api.accountDeletion.current, isLoaded && isSignedIn && isAuthenticated && userId && pending !== null && !blocked ? {} : 'skip');
   useEffect(() => {
-    if (blocked && userId) void clearAccountReminders().catch(cause => reportFailure('deletion-reminders', cause));
+    if (blocked && userId) { void invalidateWidgetAccount(userId); void clearAccountReminders().catch(cause => reportFailure('deletion-reminders', cause)); }
   }, [blocked, userId]);
   useEffect(() => {
     void pendingDeletions().then(setPending).catch(() => { setCleanupError('Could not read the saved deletion receipt. Restart the app and try again.'); setPending([]); });
@@ -181,6 +185,7 @@ function Navigator() {
           if (!active) return;
           if (!state?.completed) continue;
           step = 'reminders';
+          if (userId === pending.userId) await invalidateWidgetAccount(userId);
           if (userId === pending.userId) await clearAccountReminders();
           step = 'sqlite';
           await removeLocalAccountData(pending.userId);
@@ -212,7 +217,7 @@ function Navigator() {
   // Keep the root appearance alive across Clerk transitions. The signed-in
   // AppProvider restores the account's persisted selection after local data is
   // ready; resetting here used to race that hydration and flash a different UI.
-  useEffect(() => { if (isLoaded && !isSignedIn) { clearMonitoringUser(); setLocalAccount(null); setActiveLanguage('en'); clearAccountReminders().catch(() => undefined); } }, [isLoaded, isSignedIn]);
+  useEffect(() => { if (isLoaded && !isSignedIn) { void invalidateWidgetAccount(); clearMonitoringUser(); setLocalAccount(null); setActiveLanguage('en'); clearAccountReminders().catch(() => undefined); } }, [isLoaded, isSignedIn]);
   const gate = clerkGateState(isLoaded, isSignedIn, userId);
   useEffect(() => { authDiagnostic('protected route gate', { gate }, 'NAVIGATION'); }, [gate]);
   if (gate === 'loading') return <Loading/>;

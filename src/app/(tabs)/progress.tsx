@@ -212,13 +212,24 @@ function ProgressSkeleton() {
   </SkeletonScreen>;
 }
 
+/**
+ * Big percentage: tight negative tracking is part of the display style, but iOS also applies the
+ * tracking after the final glyph, so the measured text box ended ~4.6 pt before the last digit's ink
+ * and the text layer clipped it (the cut "0" in "100"). `heroInkOverhang` widens the box on the
+ * trailing side and the matching negative margin keeps the "%" exactly where the design places it.
+ */
+const HERO_FONT_SIZE = 78;
+const HERO_TRACKING = -4.6;
+const heroInkOverhang = Math.ceil(Math.abs(HERO_TRACKING)) + 3;
+const heroNumberStyle = { fontSize: HERO_FONT_SIZE, lineHeight: 74, letterSpacing: HERO_TRACKING, includeFontPadding: false, paddingRight: heroInkOverhang, marginRight: -heroInkOverhang } as const;
+
 function Hero({ value, delta, deltaLabel, caption, noComparison }: { value: string; delta: number | null; deltaLabel: string; caption: string; noComparison: boolean }) {
   const p = usePalette();
   const entering = useEntering(0);
   return <Animated.View entering={entering} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 14, marginTop: 10 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-      <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 78, lineHeight: 74, letterSpacing: -4.6, includeFontPadding: false }}>{value}</Text>
-      {value !== '—' && <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 26, marginLeft: 2 }}>%</Text>}
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', flexShrink: 0 }}>
+      <Text maxFontSizeMultiplier={1.15} style={{ color: p.text, fontFamily: fonts.displayHeavy, ...heroNumberStyle }}>{value}</Text>
+      {value !== '—' && <Text maxFontSizeMultiplier={1.3} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 26, marginLeft: 2 }}>%</Text>}
     </View>
     <View style={{ flex: 1, gap: 6, paddingBottom: 6 }}>
       <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 13 }}>{caption}</Text>
