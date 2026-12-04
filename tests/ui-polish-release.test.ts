@@ -220,6 +220,7 @@ describe('Bottom navigation is opaque', () => {
     const tabs = source('src/app/(tabs)/_layout.tsx');
     expect(tabs).toContain('backgroundColor: palette.navBackground');
     expect(tabs).toContain('borderRadius: 28');
+    expect(tabs).toContain('zIndex: 20, elevation: 20');
     expect(tabs).not.toMatch(/BlurView|expo-blur/);
   });
 });

@@ -122,8 +122,9 @@ describe('tab transition', () => {
   });
   it('keeps tab timing markers development-only', () => {
     const perf = source('src/core/perf.ts');
-    expect(perf).toContain('export function markTabPress(route: string) { if (isDev())');
-    expect(perf).toMatch(/export function markTabPhase[\s\S]*?if \(!isDev\(\)/);
+    expect(perf).toContain('export const performanceDiagnosticsEnabled = () => isDev()');
+    expect(perf).toContain('export function markTabPress(route: string) { if (performanceDiagnosticsEnabled())');
+    expect(perf).toMatch(/export function markTabPhase[\s\S]*?if \(!performanceDiagnosticsEnabled\(\)/);
   });
   it('updates the tab motion context once per tap', () => {
     const motion = source('src/ui/motion.ts');

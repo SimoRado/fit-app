@@ -1,5 +1,7 @@
 const APP_ID = /^ca-app-pub-\d+~\d+$/;
 const UNIT_ID = /^ca-app-pub-\d+\/\d+$/;
+const ANDROID_SAMPLE_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
+const ANDROID_SAMPLE_INTERSTITIAL_UNIT_ID = 'ca-app-pub-3940256099942544/1033173712';
 const IOS_SAMPLE_APP_ID = 'ca-app-pub-3940256099942544~1458002511';
 // Google's current iOS Mobile Ads SDK list. Keep this in one place and
 // refresh it from Google's iOS quick-start when upgrading the native SDK or
@@ -33,6 +35,13 @@ module.exports = ({ config }) => {
   const androidInterstitialUnitId = process.env.GOOGLE_ADMOB_AD_UNIT_ID;
   const iosAppId = process.env.GOOGLE_ADMOB_IOS_APP_ID;
   const iosInterstitialUnitId = process.env.GOOGLE_ADMOB_IOS_AD_UNIT_ID;
+  // EAS resolves dynamic config on the submitting machine before it has
+  // loaded the selected EAS environment. Requiring Android native values at
+  // that discovery step rejects otherwise valid administrative commands.
+  // A real native build is still strict; local config inspection receives
+  // Google's published test inventory only, never a production fallback.
+  const requiresNativeAdMobConfig = process.env.EAS_BUILD === 'true'
+    || process.env.CUBYFIT_VALIDATE_NATIVE_CONFIG === 'true';
   // This is written into the native Expo manifest during prebuild. It is
   // deliberately not inferred from __DEV__ or a user-controlled setting so a
   // distributed production binary cannot expose diagnostic controls.
@@ -66,8 +75,8 @@ module.exports = ({ config }) => {
     if (convexUrl !== 'https://greedy-scorpion-117.convex.cloud') throw new Error('Internal Cubyfit builds must target the development Convex deployment.');
     if (!clerkPublishableKey.startsWith('pk_test_')) throw new Error('Internal Cubyfit builds must use the development Clerk instance.');
   }
-  if (!APP_ID.test(androidAppId ?? '')) throw new Error('GOOGLE_ADMOB_APP_ID must be a valid Android AdMob App ID (with ~).');
-  if (!UNIT_ID.test(androidInterstitialUnitId ?? '')) throw new Error('GOOGLE_ADMOB_AD_UNIT_ID must be a valid Android interstitial unit ID (with /).');
+  if (requiresNativeAdMobConfig && !APP_ID.test(androidAppId ?? '')) throw new Error('GOOGLE_ADMOB_APP_ID must be a valid Android AdMob App ID (with ~).');
+  if (requiresNativeAdMobConfig && !UNIT_ID.test(androidInterstitialUnitId ?? '')) throw new Error('GOOGLE_ADMOB_AD_UNIT_ID must be a valid Android interstitial unit ID (with /).');
   if (productionBuild && validatingIos && !internalAdMobTestBuild) {
     if (!APP_ID.test(iosAppId ?? '')) throw new Error('iOS production builds require GOOGLE_ADMOB_IOS_APP_ID to be a valid iOS AdMob App ID (with ~).');
     if (!UNIT_ID.test(iosInterstitialUnitId ?? '')) throw new Error('iOS production builds require GOOGLE_ADMOB_IOS_AD_UNIT_ID to be a valid iOS interstitial ad unit ID (with /).');
@@ -82,7 +91,7 @@ module.exports = ({ config }) => {
       withAndroidWorkManagerRoomKeepRule,
       withAndroidDevVariant,
       ['react-native-google-mobile-ads', {
-        androidAppId,
+        androidAppId: APP_ID.test(androidAppId ?? '') ? androidAppId : ANDROID_SAMPLE_APP_ID,
         // Development and internal iOS builds use Google's published sample
         // App ID. A production iOS worker fails above unless the real iOS App
         // ID is supplied, so a sample identifier cannot reach the App Store.
@@ -99,7 +108,7 @@ module.exports = ({ config }) => {
     extra: {
       ...config.extra,
       admob: {
-        androidInterstitialUnitId,
+        androidInterstitialUnitId: UNIT_ID.test(androidInterstitialUnitId ?? '') ? androidInterstitialUnitId : ANDROID_SAMPLE_INTERSTITIAL_UNIT_ID,
         iosInterstitialUnitId,
         internalBuild,
         internalAdMobTestBuild,

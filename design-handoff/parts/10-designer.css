@@ -1,0 +1,37 @@
+/* ==========================================================================
+   10b. DESIGNER PREVIEW CSS  (toolbar + phone frame; not part of the app)
+   ========================================================================== */
+html, body { margin: 0; height: 100%; }
+body { display: flex; background: #0d0e13; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e7e8ee; overflow: hidden; }
+#designer { display: none; width: 304px; flex: none; height: 100%; overflow-y: auto; background: #16171e; border-inline-end: 1px solid #272935; font-size: 12.5px; scrollbar-width: thin; scrollbar-color: #343746 transparent; }
+body.panel-open #designer { display: block; }
+#designer .dhead { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 14px 14px 12px; background: #16171e; border-bottom: 1px solid #272935; font-size: 14px; }
+#designer .dhead small { display: block; margin-top: 3px; color: #8d90a3; font-size: 11px; font-weight: 400; }
+#designer .dclose { display: none; color: #aeb1c4; background: #23252f; border: 0; width: 30px; height: 30px; border-radius: 15px; font-size: 20px; cursor: pointer; }
+#designer .dsec { border-bottom: 1px solid #23252f; } #designer summary { cursor: pointer; padding: 11px 14px; font-weight: 700; font-size: 11px; letter-spacing: .9px; text-transform: uppercase; color: #9a9db3; list-style: none; } #designer summary::-webkit-details-marker { display: none; } #designer summary::after { content: '▾'; float: right; opacity: .6; } #designer details:not([open]) summary::after { content: '▸'; }
+#designer .dbody { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 7px; }
+#designer .drow { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } #designer .drow > span { width: 72px; color: #8d90a3; font-size: 11.5px; flex: none; }
+#designer .dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } #designer .dgrid.one { grid-template-columns: 1fr; gap: 4px; }
+.dbtn { appearance: none; cursor: pointer; padding: 6px 10px; border-radius: 8px; border: 1px solid #2f3240; background: #1e2029; color: #d6d8e4; font: inherit; font-size: 12px; line-height: 1.2; text-align: center; transition: background .12s, border-color .12s; }
+.dbtn:hover { background: #272a36; } .dbtn.on { background: #3b4bff; border-color: #3b4bff; color: #fff; font-weight: 600; }
+.dnav { appearance: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: #d6d8e4; font: inherit; font-size: 12.5px; text-align: left; }
+.dnav:hover { background: #22242e; } .dnav.on { background: #262a47; border-color: #3b4bff; } .dnav code { color: #6f7388; font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+#designer .dgroup { margin: 8px 0 2px; padding: 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: #6f7388; } #designer .dnote { color: #7c8097; font-size: 11px; } #designer .dfoot { padding: 14px; color: #6f7388; font-size: 11px; line-height: 1.5; }
+#stage { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; background: radial-gradient(1200px 700px at 50% 0%, #1b1d29, #0d0e13); }
+#paneltoggle { position: absolute; top: 12px; left: 12px; z-index: 5; appearance: none; cursor: pointer; padding: 7px 12px; border-radius: 999px; border: 1px solid #2f3240; background: #1b1d26; color: #c7c9d8; font: inherit; font-size: 12px; }
+#device { position: relative; flex: none; }
+#device.framed { width: calc(var(--dw) + var(--bezel) * 2); height: calc(var(--dh) + var(--bezel) * 2); padding: var(--bezel); background: #050507; border-radius: calc(var(--dradius) + var(--bezel)); box-shadow: 0 0 0 1.5px #3a3c47, 0 30px 80px rgba(0, 0, 0, .65); transform-origin: center center; }
+#device.framed #vp { width: var(--dw); height: var(--dh); border-radius: var(--dradius); }
+#device.full { width: 100%; height: 100%; padding: 0; background: none; zoom: 1 !important; } #device.full #vp { width: 100%; height: 100%; border-radius: 0; }
+#island { position: absolute; z-index: 100; top: calc(var(--bezel) + 11px); left: 50%; transform: translateX(-50%); width: 112px; height: 32px; border-radius: 20px; background: #000; pointer-events: none; }
+#device.full #island { display: none !important; }
+#statusbar { position: absolute; z-index: 90; top: 0; left: 0; right: 0; height: var(--sat); padding: 0 calc(var(--dradius, 0px) * .62 + 6px) 0; display: flex; justify-content: space-between; align-items: flex-start; color: var(--text); pointer-events: none; font-weight: 600; font-size: 15px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; padding-top: calc(var(--sat) * .27); }
+#device[data-dev="android"] #statusbar { padding-top: calc(var(--sat) * .2); font-size: 13px; padding-inline: 18px; } #device.full #statusbar { padding-inline: 18px; padding-top: 4px; font-size: 13px; }
+#statusbar .sb-icons { display: inline-flex; align-items: center; gap: 6px; }
+#homebar { position: absolute; z-index: 95; bottom: 8px; left: 50%; transform: translateX(-50%); width: 134px; height: 5px; border-radius: 3px; background: var(--text); opacity: .85; pointer-events: none; }
+/* phones: use the whole screen, designer panel becomes an overlay */
+body.narrow #designer { position: fixed; z-index: 1000; inset: 0 14% 0 0; width: auto; max-width: 340px; box-shadow: 10px 0 40px rgba(0,0,0,.5); } body.narrow #designer .dclose { display: inline-block; }
+body.narrow #paneltoggle { top: auto; bottom: 12px; left: auto; right: 12px; z-index: 999; opacity: .75; padding: 6px 10px; }
+body.phone-fill #device.framed { width: 100%; height: 100%; padding: 0; border-radius: 0; box-shadow: none; background: none; zoom: 1 !important; }
+body.phone-fill #device.framed #vp { width: 100%; height: 100%; border-radius: 0; --sat: max(env(safe-area-inset-top), 28px) !important; --sab: max(env(safe-area-inset-bottom), 14px) !important; }
+body.phone-fill #island, body.phone-fill #homebar, body.phone-fill #statusbar { display: none !important; }

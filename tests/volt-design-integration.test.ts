@@ -79,6 +79,10 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(habits).toContain('accessibilityLabel={`More actions for ${habit.name}`}');
     expect(habits).toMatch(/accessibilityRole=\{quantity \? 'button' : 'checkbox'\}/);
     expect(habits).toContain('repo.setHabitCompletion(id, today, completed)');
+    // The completion ring's SVG is only decoration. It must not steal the
+    // enclosing Pressable's native touch target on iOS.
+    expect(habits).toContain('<Svg pointerEvents="none" width={RING} height={RING}');
+    expect(habits).toContain('<Animated.View pointerEvents="none" style={[{ width: RING');
     // Measured habits step atomically in SQLite (read-add-write in one transaction).
     expect(habits).toContain('repo.addHabitAmount(habit.id, day, delta)');
     expect(habits).toContain("router.push({ pathname: '/habit-history', params: { id: menu.id } })");

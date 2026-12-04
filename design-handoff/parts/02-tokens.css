@@ -1,0 +1,44 @@
+/* ==========================================================================
+   2. GLOBAL DESIGN TOKENS  (non-palette tokens)
+   --------------------------------------------------------------------------
+   The colour palette lives in the generated block right above/below this one
+   (#vp[data-style=volt|lotus][data-mode=light|dark]). Everything here comes
+   straight from src/ui/theme.ts (spacing, radii, easing, fonts) and the
+   hard-coded sizes used by the React Native components.
+   Designers: change these values and the whole prototype follows.
+   ========================================================================== */
+:root {
+  /* Typography (RN: fonts.displayHeavy = Bricolage 800, fonts.display = 700, Figtree 400/500/600/700) */
+  --font-display: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
+  --font-body: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-arabic: 'IBM Plex Sans Arabic', 'Figtree', system-ui, sans-serif;
+  --fs-page-title: 41px;      /* .page-t */
+  --fs-sheet-title: 26px;
+  --fs-section: 17px;         /* .secl */
+  --fs-card-title: 15.5px;
+  --fs-body: 14px;
+  --fs-small: 12px;
+  --fs-eyebrow: 11px;         /* uppercase labels */
+  --ls-title: -0.03em;
+
+  /* Spacing (theme.ts spacing) */
+  --sp-xs: 4px; --sp-sm: 8px; --sp-md: 12px; --sp-base: 16px; --sp-card: 16px; --sp-screen: 18px; --sp-section: 24px; --sp-major: 32px;
+
+  /* Radii (theme.ts radii) */
+  --r-small: 14px; --r-input: 18px; --r-row: 20px; --r-tile: 20px; --r-card: 26px; --r-large: 30px; --r-pill: 999px;
+
+  /* Motion (theme.ts easing + core/pressMotion) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --t-press: 120ms; --t-tab: 280ms; --t-sheet-open: 340ms; --t-sheet-close: 240ms; --t-screen: 320ms; --t-segment: 260ms;
+
+  /* Components */
+  --page-max: 620px;
+  --tabbar-h: 54px;
+  --tabbar-radius: 28px;
+  --btn-h: 50px;
+  --input-h: 52px;
+  --card-pad: 16px;
+}
+#vp[data-style="volt"] { --card-shadow-light: 0px 6px 14px rgba(11,20,70,0.05); --card-shadow-flat: 0px 3px 12px rgba(11,20,70,0.06); }
+#vp[data-style="lotus"] { --card-shadow-light: 0px 1px 2px rgba(73,16,139,0.04), 0px 12px 30px -14px rgba(73,16,139,0.16); --card-shadow-flat: 0px 1px 2px rgba(73,16,139,0.04), 0px 12px 30px -14px rgba(73,16,139,0.16); }

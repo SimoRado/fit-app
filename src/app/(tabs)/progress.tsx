@@ -161,7 +161,7 @@ export default function Progress() {
 
     {bars.length > 0 && <View style={{ marginTop: 14 }}>
       <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12.5, marginBottom: 10 }}>{focus ? `${new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'short' }).format(fromDay(focus.key))} · ${focus.due ? `${focus.done}/${focus.due} habits` : 'no habits recorded'}` : period === 'Year' ? 'Completion by month' : 'Tap a day'}</Text>
-      <View style={{ flexDirection: 'row', gap: bars.length > 12 ? 2 : 8, height: 150, alignItems: 'flex-end', borderTopWidth: 1, borderTopColor: p.border, borderStyle: 'dashed' }}>
+      <View style={{ flexDirection: 'row', gap: bars.length > 12 ? 2 : 8, height: 150, alignItems: 'flex-end', borderTopWidth: 1, borderTopColor: p.border }}>
         {bars.map((bar, index) => <Bar key={bar.key} index={index} value={bar.value ?? 0} empty={bar.value === null} future={bar.future || (!!floor && bar.key < floor)} now={bar.now} on={bar.key === focusDay} label={bars.length > 12 ? (index % 5 === 0 ? bar.label : '') : bar.label} onPress={period === 'Year' || bar.future || (!!floor && bar.key < floor) ? undefined : () => setFocusDay(bar.key === focusDay ? null : bar.key)}/>)}
       </View>
     </View>}

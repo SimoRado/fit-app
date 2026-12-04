@@ -27,5 +27,7 @@ export function PageReveal({ children, sequence }: { children: React.ReactNode; 
     opacity: START_OPACITY + (1 - START_OPACITY) * progress.value,
     transform: [{ translateY: (1 - progress.value) * START_OFFSET }],
   }));
-  return <Animated.View style={[{ flex: 1 }, style]}>{children}</Animated.View>;
+  // This full-screen animation is visual-only. Keep its ScrollView children
+  // eligible for touches while a tab reveal is settling on iOS.
+  return <Animated.View pointerEvents="box-none" style={[{ flex: 1 }, style]}>{children}</Animated.View>;
 }

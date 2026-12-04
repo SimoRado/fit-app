@@ -46,4 +46,12 @@ describe('production credential configuration', () => {
     expect(appConfig).toContain("convexUrl !== 'https://different-cat-438.convex.cloud'");
     expect(appConfig).toContain("clerkPublishableKey.startsWith('pk_live_')");
   });
+
+  it('allows EAS config discovery before its selected environment is loaded, but keeps native AdMob validation strict on a worker or explicit preflight', () => {
+    const appConfig = readFileSync(join(process.cwd(), 'app.config.js'), 'utf8');
+    expect(appConfig).toContain("process.env.EAS_BUILD === 'true'");
+    expect(appConfig).toContain("process.env.CUBYFIT_VALIDATE_NATIVE_CONFIG === 'true'");
+    expect(appConfig).toContain('ANDROID_SAMPLE_APP_ID');
+    expect(appConfig).toContain('ANDROID_SAMPLE_INTERSTITIAL_UNIT_ID');
+  });
 });

@@ -17,14 +17,14 @@ import { FoodResultsSkeleton } from './Skeleton';
 import { catalogFoodById, foodCategories, searchFoodCatalog, type CatalogFood } from '../data/foodCatalog';
 import { useApp } from '../state/app';
 import { normalizeLibrarySearchText, rankLibrarySearchResults, SearchRequestGate } from '../core/librarySearch';
-import { perfMark, perfNow } from '../core/perf';
+import { perfMark, perfNow, performanceDiagnosticsEnabled } from '../core/perf';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useReducedMotion } from './motion';
 
 type Close = (after?: () => void) => void;
 const title = (meal: Meal) => meal[0].toUpperCase() + meal.slice(1);
 const reportNutritionSearchRender: ProfilerOnRenderCallback = (_id, phase, actualDuration) => {
-  if (__DEV__) console.info(`[perf] nutrition search React render (${phase}): ${actualDuration.toFixed(1)} ms`);
+  if (performanceDiagnosticsEnabled()) console.info(`[perf] nutrition search React render (${phase}): ${actualDuration.toFixed(1)} ms`);
 };
 function catalogResult(food: CatalogFood): ReusableFood {
   let sourceLabel: string | null = null;
@@ -141,7 +141,10 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   const scroll = useRef<ScrollViewInstance>(null);
   const searchInputAt = useRef(0);
   const searchGate = useRef(new SearchRequestGate());
-  const searchKey = `${normalizeLibrarySearchText(query)}\u0000${category ?? ''}`;
+  const searchCache = useRef(new Map<string, ReusableFood[]>());
+  const lastSearchKey = useRef<string | null>(null);
+  const searchTerm = normalizeLibrarySearchText(query);
+  const searchKey = `${searchTerm}\u0000${category ?? ''}`;
   const visibleResults = resultKey === searchKey ? results : [];
   useEffect(() => {
     if (!entry?.id || !priorReference) return;
@@ -178,10 +181,23 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   useEffect(() => { let active = true; foodCategories().then(rows => { if (active) { setCategories(rows); setCatalogReady(true); } }).catch(() => { if (active) setCatalogReady(true); }); return () => { active = false; }; }, []);
   useEffect(() => { if (entry) return; let active = true; recentFoods().then(rows => { if (active) setRecents(rows); }).catch(() => undefined); return () => { active = false; }; }, [entry]);
   useEffect(() => {
+    // Typing whitespace or switching back to a recent query does not need two
+    // SQLite searches. The cache lives only for this open sheet, so saved-food
+    // changes appear the next time it opens.
+    if (lastSearchKey.current === searchKey) return;
+    lastSearchKey.current = searchKey;
     let active = true;
     const gate = searchGate.current;
     const request = gate.start();
     const key = searchKey;
+    const cached = searchCache.current.get(key);
+    if (cached) {
+      setResults(cached);
+      setResultKey(key);
+      setSearchPending(false);
+      setError('');
+      return () => { active = false; gate.cancel(request); };
+    }
     let saved: ReusableFood[] = [];
     let catalog: ReusableFood[] = [];
     let appSearchDone = false;
@@ -191,11 +207,12 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
     const publish = () => {
       if (!active || !gate.isCurrent(request)) return;
       const started = perfNow();
-      const ranked = rankLibrarySearchResults([...saved, ...catalog], query, food => food.name).slice(0, 30);
+      const ranked = rankLibrarySearchResults([...saved, ...catalog], searchTerm, food => food.name).slice(0, 30);
       setResults(ranked);
       setResultKey(key);
       perfMark('nutrition search merge and rank', started);
       if (appSearchDone && catalogSearchDone) {
+        searchCache.current.set(key, ranked);
         setSearchPending(false);
         setError(catalogFailed ? 'Offline catalog is unavailable. Your saved foods are still shown.' : '');
       }
@@ -203,24 +220,29 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
 
     // Saved foods and the bundled SQLite catalog run independently. This lets a
     // user's own foods appear while the catalog connection is still opening.
-    const appStarted = perfNow();
-    void reusableFoods(query).then(rows => { if (active && gate.isCurrent(request)) saved = rows; })
-      .catch(() => undefined)
-      .finally(() => {
-        appSearchDone = true;
-        perfMark('nutrition saved-food SQLite query', appStarted);
-        publish();
-      });
-    const catalogStarted = perfNow();
-    void searchFoodCatalog(query, category).then(rows => { if (active && gate.isCurrent(request)) catalog = rows.map(catalogResult); })
-      .catch(() => { catalogFailed = true; })
-      .finally(() => {
-        catalogSearchDone = true;
-        perfMark('nutrition catalog SQLite query', catalogStarted);
-        publish();
-      });
-    return () => { active = false; gate.cancel(request); };
-  }, [query, category, searchKey]);
+    // Keep the initial empty search immediate, then wait for a short pause
+    // before doing two database searches for each typed term.
+    const delay = searchTerm ? 180 : 0;
+    const timer = setTimeout(() => {
+      const appStarted = perfNow();
+      void reusableFoods(searchTerm).then(rows => { if (active && gate.isCurrent(request)) saved = rows; })
+        .catch(() => undefined)
+        .finally(() => {
+          appSearchDone = true;
+          perfMark('nutrition saved-food SQLite query', appStarted);
+          publish();
+        });
+      const catalogStarted = perfNow();
+      void searchFoodCatalog(searchTerm, category).then(rows => { if (active && gate.isCurrent(request)) catalog = rows.map(catalogResult); })
+        .catch(() => { catalogFailed = true; })
+        .finally(() => {
+          catalogSearchDone = true;
+          perfMark('nutrition catalog SQLite query', catalogStarted);
+          publish();
+        });
+    }, delay);
+    return () => { active = false; clearTimeout(timer); gate.cancel(request); };
+  }, [query, category, searchKey, searchTerm]);
   useEffect(() => {
     if (resultKey !== searchKey || !searchInputAt.current) return;
     perfMark('nutrition input-to-results commit', searchInputAt.current);

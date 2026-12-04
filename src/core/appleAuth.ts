@@ -14,6 +14,8 @@ export function appleAvailabilityReason(options: {
   runtime: AppRuntime;
   nativeEnabled: boolean;
   deletionRevocationVerified: boolean;
+  /** Explicitly local development-client testing; never accepted by a release binary. */
+  developmentTestingEnabled?: boolean;
   browserEnabled: boolean;
   systemAvailable: boolean;
   availabilityChecked: boolean;
@@ -22,7 +24,8 @@ export function appleAvailabilityReason(options: {
   if (options.platform === 'android') return options.browserEnabled ? 'android-browser-ready' : 'android-flag-disabled';
   if (options.platform === 'ios') {
     if (!options.nativeEnabled) return 'ios-native-flag-disabled';
-    if (!options.deletionRevocationVerified) return 'ios-deletion-revocation-unverified';
+    if (!options.deletionRevocationVerified && !(options.runtime === 'development-client' && options.developmentTestingEnabled)) return 'ios-deletion-revocation-unverified';
+    if (!options.deletionRevocationVerified) return 'ios-development-testing-only';
     if (!options.availabilityChecked) return 'ios-device-check-pending';
     return options.systemAvailable ? 'ios-native-ready' : 'ios-device-unavailable';
   }
@@ -34,11 +37,14 @@ export function appleAuthMode(options: {
   runtime: AppRuntime;
   nativeEnabled: boolean;
   deletionRevocationVerified: boolean;
+  /** Allows device validation only in a Metro-served development client. */
+  developmentTestingEnabled?: boolean;
   browserEnabled: boolean;
   systemAvailable: boolean;
 }): AppleAuthMode {
   if (!isNativeRuntime(options.runtime)) return null;
-  if (options.platform === 'ios' && options.nativeEnabled && options.deletionRevocationVerified && options.systemAvailable) return 'native';
+  const developmentOverride = options.runtime === 'development-client' && options.developmentTestingEnabled === true;
+  if (options.platform === 'ios' && options.nativeEnabled && (options.deletionRevocationVerified || developmentOverride) && options.systemAvailable) return 'native';
   if (options.platform === 'android' && options.browserEnabled) return 'browser';
   return null;
 }
@@ -48,6 +54,7 @@ export function appleAuthUnavailableMessage(options: {
   runtime: AppRuntime;
   nativeEnabled: boolean;
   deletionRevocationVerified: boolean;
+  developmentTestingEnabled?: boolean;
   browserEnabled: boolean;
   systemAvailable: boolean;
   availabilityChecked: boolean;
@@ -56,7 +63,7 @@ export function appleAuthUnavailableMessage(options: {
   if (!isNativeRuntime(options.runtime)) return 'Apple sign-in requires the Fitapp native build.';
   if (options.platform === 'ios') {
     if (!options.nativeEnabled) return 'Apple sign-in is not configured for this iOS app yet.';
-    if (!options.deletionRevocationVerified) return 'Apple sign-in is not available until account-deletion safeguards are verified.';
+    if (!options.deletionRevocationVerified && !(options.runtime === 'development-client' && options.developmentTestingEnabled)) return 'Apple sign-in is not available until account-deletion safeguards are verified.';
     if (!options.availabilityChecked) return null;
     if (!options.systemAvailable) return 'Apple sign-in is not available on this device.';
   }

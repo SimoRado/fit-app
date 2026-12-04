@@ -4,17 +4,51 @@ import { v } from 'convex/values';
 
 const privateTables = ['ageRejections', 'eligibility', 'profiles', 'habits', 'habitCompletions', 'missions', 'missionCompletions', 'exercises', 'routines', 'workouts', 'weights', 'measurements', 'restDays', 'favorites', 'preferences', 'syncRecords', 'syncOperations'] as const;
 const stage = v.union(v.literal('cloud_pending'), v.literal('revenuecat_pending'), v.literal('clerk_pending'));
+const appleRevocation = v.union(v.literal('not_applicable'), v.literal('revoked'), v.literal('manual_required'));
 
-export const begin = internalMutation({ args: { owner: v.string(), clerkUserId: v.string(), receipt: v.string() }, handler: async (ctx, { owner, clerkUserId, receipt }) => {
+export const begin = internalMutation({ args: { owner: v.string(), clerkUserId: v.string(), receipt: v.string(), appleRevocation }, handler: async (ctx, { owner, clerkUserId, receipt, appleRevocation }) => {
   const existing = await ctx.db.query('deletionJobs').withIndex('by_owner', q => q.eq('owner', owner)).first();
   if (existing) {
     if (existing.clerkUserId !== clerkUserId) throw Error('Deletion target mismatch');
     return { receipt: existing.receipt, stage: existing.stage };
   }
   const now = Date.now();
-  const id = await ctx.db.insert('deletionJobs', { owner, clerkUserId, receipt, stage: 'cloud_pending', attempts: 0, createdAt: now, updatedAt: now });
+  const id = await ctx.db.insert('deletionJobs', { owner, clerkUserId, receipt, appleRevocation, stage: 'cloud_pending', attempts: 0, createdAt: now, updatedAt: now });
   await ctx.scheduler.runAfter(0, internal.accountDeletionActions.processJob, { jobId: id });
   return { receipt, stage: 'cloud_pending' as const };
+} });
+
+/**
+ * Issue an Apple nonce challenge only after Clerk's backend representation has
+ * established the linked Apple subject. Challenges are intentionally private:
+ * neither a query nor a client-supplied Apple subject can create one.
+ */
+export const createAppleChallenge = internalMutation({ args: { owner: v.string(), clerkUserId: v.string(), receipt: v.string(), appleSubject: v.string(), nonceHash: v.string() }, handler: async (ctx, args) => {
+  const now = Date.now();
+  const recent = await ctx.db.query('appleDeletionChallenges').withIndex('by_owner', q => q.eq('owner', args.owner)).order('desc').take(5);
+  if (recent.filter(challenge => challenge.createdAt > now - 60 * 60 * 1000).length >= 5) throw Error('Apple authorization is temporarily rate limited');
+  const id = await ctx.db.insert('appleDeletionChallenges', { ...args, expiresAt: now + 10 * 60 * 1000, createdAt: now });
+  await ctx.scheduler.runAfter(10 * 60 * 1000, internal.accountDeletion.expireAppleChallenge, { challengeId: id });
+  return { challengeId: id, nonce: args.nonceHash, expiresAt: now + 10 * 60 * 1000 };
+} });
+
+/** A failed validation also consumes the challenge, preventing token replay. */
+export const consumeAppleChallenge = internalMutation({ args: { challengeId: v.id('appleDeletionChallenges'), owner: v.string(), clerkUserId: v.string(), receipt: v.string() }, handler: async (ctx, args) => {
+  const challenge = await ctx.db.get(args.challengeId);
+  const now = Date.now();
+  if (!challenge || challenge.owner !== args.owner || challenge.clerkUserId !== args.clerkUserId || challenge.receipt !== args.receipt) throw Error('Apple authorization challenge is invalid');
+  if (challenge.consumedAt || challenge.expiresAt <= now) throw Error('Apple authorization challenge has expired');
+  await ctx.db.patch(challenge._id, { consumedAt: now });
+  return challenge;
+} });
+
+export const discardAppleChallenges = internalMutation({ args: { owner: v.string(), receipt: v.string() }, handler: async (ctx, { owner, receipt }) => {
+  const rows = await ctx.db.query('appleDeletionChallenges').withIndex('by_receipt', q => q.eq('receipt', receipt)).collect();
+  for (const row of rows) if (row.owner === owner) await ctx.db.delete(row._id);
+} });
+export const expireAppleChallenge = internalMutation({ args: { challengeId: v.id('appleDeletionChallenges') }, handler: async (ctx, { challengeId }) => {
+  const challenge = await ctx.db.get(challengeId);
+  if (challenge && challenge.expiresAt <= Date.now()) await ctx.db.delete(challengeId);
 } });
 
 export const job = internalQuery({ args: { jobId: v.id('deletionJobs') }, handler: (ctx, { jobId }) => ctx.db.get(jobId) });

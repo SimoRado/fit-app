@@ -289,7 +289,7 @@ export function UnderlineTabs<T extends string>({ options, value, onChange, labe
   const position = useSharedValue(index);
   useEffect(() => { position.value = reduced ? index : withTiming(index, { duration: 350, easing: outEase }); }, [index, position, reduced]);
   const cell = width / Math.max(1, options.length);
-  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * cell + cell / 2 - 14 }] }), [cell]);
+  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * cell + cell / 2 - 14 }] }));
   return <View onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: p.border }}>
     {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: option === value }} accessibilityHint={hints?.[option]} onPress={() => onChange(option)} style={{ flex: 1, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: option === value ? p.text : p.muted, fontFamily: fonts.bold, fontSize: 13.5 }}>{labels?.[option] ?? option}</Text>
@@ -308,7 +308,7 @@ export function Segmented<T extends string>({ options, value, onChange, labels, 
   const position = useSharedValue(index);
   useEffect(() => { position.value = reduced ? index : withTiming(index, { duration: MOTION.segment, easing: outEase }); }, [index, position, reduced]);
   const cell = (width - 8) / Math.max(1, options.length);
-  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(position.value, [0, Math.max(1, options.length - 1)], [0, cell * Math.max(1, options.length - 1)]) }] }), [cell, options.length]);
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(position.value, [0, Math.max(1, options.length - 1)], [0, cell * Math.max(1, options.length - 1)]) }] }));
   return <View onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', alignSelf: stretch ? 'stretch' : 'flex-start', padding: 4, borderRadius: 999, backgroundColor: p.light ? p.soft1 : p.card2 }}>
     {width > 0 && <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 4, top: 4, bottom: 4, width: cell, borderRadius: 999, backgroundColor: p.light ? p.c8 : p.elevated, boxShadow: p.light ? '0px 2px 8px rgba(42,9,80,0.14)' : undefined }, thumb]}/>}
     {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: option === value }} accessibilityHint={hints?.[option]} onPress={() => onChange(option)} style={{ flex: stretch ? 1 : undefined, minHeight: 34, paddingHorizontal: 14, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }}>

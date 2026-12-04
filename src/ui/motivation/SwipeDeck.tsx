@@ -65,11 +65,10 @@ export const SwipeDeck = forwardRef<SwipeDeckHandle, Props>(function SwipeDeck({
   useEffect(() => { reduced.value = reducedMotion; }, [reducedMotion, reduced]);
 
   const goRef = useRef<(dir: number) => void>(() => {});
-  const publish = useCallback((next: number) => {
+  const publish = useCallback((next: number, queued = 0) => {
     setIndex(next); onIndexChange(next);
-    const queued = pending.value;
-    if (queued !== 0) { pending.value = 0; goRef.current(queued); }
-  }, [onIndexChange, pending]);
+    if (queued !== 0) goRef.current(queued);
+  }, [onIndexChange]);
 
   // The allowance can change while open (upgrade → more cards, expiry → fewer). Keep the logical
   // index valid without animating or remounting.
@@ -85,8 +84,13 @@ export const SwipeDeck = forwardRef<SwipeDeckHandle, Props>(function SwipeDeck({
     backIn.value = 0;
     backIn.value = withTiming(1, { duration: 260, easing: exitEasing });
     busy.value = false;
-    runOnJS(publish)(next);
-  }, [active, drag, fade, reveal, revealDir, backIn, busy, publish]);
+    // Read and clear the queued direction on the UI thread, then pass the
+    // plain number to JS. Reading pending.value inside publish() was a
+    // cross-thread SharedValue read and can produce Reanimated diagnostics.
+    const queued = pending.value;
+    pending.value = 0;
+    runOnJS(publish)(next, queued);
+  }, [active, drag, fade, reveal, revealDir, backIn, busy, pending, publish]);
 
   const commit = useCallback((dir: number, velocity: number) => {
     'worklet';

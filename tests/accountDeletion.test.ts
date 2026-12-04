@@ -4,7 +4,7 @@ import { createSign, generateKeyPairSync } from 'node:crypto';
 import { convexTest } from 'convex-test';
 import schema from '../convex/schema';
 import { api, internal } from '../convex/_generated/api';
-import { deleteClerkUser, deleteRevenueCatCustomer, recentFactor } from '../convex/accountDeletionActions';
+import { deleteClerkUser, deleteRevenueCatCustomer, exchangeAppleCode, providerSubject, recentFactor, revokeAppleToken, secureAppleNonce, verifyAppleIdentityToken } from '../convex/accountDeletionActions';
 import { adultAgreement } from './eligibilityFixture';
 
 const modules = import.meta.glob('../convex/**/*.{ts,js}');
@@ -15,7 +15,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
 describe('account deletion authorization and cleanup', () => {
   it('rejects missing explicit confirmation before creating a job', async () => {
     const t = convexTest(schema, modules);
-    await expect(t.action(api.accountDeletionActions.request, { confirmation: 'NO', sessionToken: '', receipt })).rejects.toThrow('Deletion confirmation required');
+    await expect(t.action(api.accountDeletionActions.prepare, { confirmation: 'NO', sessionToken: '', receipt })).rejects.toThrow('Deletion confirmation required');
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('blocks stale clients immediately, deletes only the target owner, and deduplicates requests', async () => {
@@ -32,10 +32,10 @@ describe('account deletion authorization and cleanup', () => {
       await ctx.db.insert('syncRecords', { owner, kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), revision: 1, deleted: false, updatedAt: Date.now() });
       await ctx.db.insert('syncOperations', { owner, operationId: 'f'.repeat(32), kind: 'weights', clientId: entry.clientId, revision: 1 });
     });
-    const started = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt });
-    const repeated = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt: 'b'.repeat(72) });
+    const started = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt, appleRevocation: 'not_applicable' });
+    const repeated = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt: 'b'.repeat(72), appleRevocation: 'not_applicable' });
     expect(repeated).toEqual(started);
-    await expect(t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_B', receipt })).rejects.toThrow('Deletion target mismatch');
+    await expect(t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_B', receipt, appleRevocation: 'not_applicable' })).rejects.toThrow('Deletion target mismatch');
     await expect(alice.query(api.weights.history, {})).rejects.toThrow('Account deletion in progress');
     await expect(alice.query(api.eligibility.current, {})).rejects.toThrow('Account deletion in progress');
     expect(await alice.query(api.accountDeletion.current, {})).toEqual(started);
@@ -70,6 +70,73 @@ describe('account deletion authorization and cleanup', () => {
     expect(recentFactor([10, -1])).toBe(false);
     expect(recentFactor([99, 0])).toBe(true);
     expect(recentFactor('0')).toBe(false);
+  });
+});
+
+describe('Apple deletion revocation safeguards', () => {
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const appleKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keyId = 'apple-test-key';
+  const appleToken = (claims: Record<string, unknown>) => {
+    const now = Math.floor(Date.now() / 1000);
+    const body = `${encode({ alg: 'RS256', typ: 'JWT', kid: keyId })}.${encode({ iss: 'https://appleid.apple.com', aud: 'com.bettereveryday.fitness', sub: 'apple-subject', nonce: 'nonce-value', iat: now - 5, exp: now + 60, ...claims })}`;
+    return `${body}.${createSign('RSA-SHA256').update(body).end().sign(appleKey.privateKey).toString('base64url')}`;
+  };
+  it('uses a nonpredictable pre-hashed nonce and only accepts Clerk Apple provider subjects', () => {
+    expect(secureAppleNonce()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(secureAppleNonce()).not.toBe(secureAppleNonce());
+    expect(providerSubject({ provider: 'oauth_apple', provider_user_id: 'apple-subject', verification: { status: 'verified' } })).toBe('apple-subject');
+    expect(providerSubject({ provider: 'google', provider_user_id: 'apple-subject' })).toBeNull();
+    expect(providerSubject({ provider: 'apple', provider_user_id: 'apple-subject', verification: { status: 'unverified' } })).toBeNull();
+  });
+  it("verifies Apple's signature, issuer, audience, nonce, and provider subject", async () => {
+    const jwk = appleKey.publicKey.export({ format: 'jwk' });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ keys: [{ ...jwk, kid: keyId, alg: 'RS256', use: 'sig' }] }) })));
+    const valid = appleToken({});
+    await expect(verifyAppleIdentityToken(valid, 'apple-subject', 'nonce-value')).resolves.toBeUndefined();
+    await expect(verifyAppleIdentityToken(appleToken({ aud: 'wrong-audience' }), 'apple-subject', 'nonce-value')).rejects.toThrow('apple_identity_invalid');
+    await expect(verifyAppleIdentityToken(appleToken({ iss: 'https://issuer.invalid' }), 'apple-subject', 'nonce-value')).rejects.toThrow('apple_identity_invalid');
+    await expect(verifyAppleIdentityToken(appleToken({ exp: Math.floor(Date.now() / 1000) - 1 }), 'apple-subject', 'nonce-value')).rejects.toThrow('apple_identity_invalid');
+    await expect(verifyAppleIdentityToken(appleToken({ nonce: 'wrong-nonce' }), 'apple-subject', 'nonce-value')).rejects.toThrow('apple_nonce_invalid');
+    await expect(verifyAppleIdentityToken(appleToken({ sub: 'other-apple-subject' }), 'apple-subject', 'nonce-value')).rejects.toThrow('apple_subject_mismatch');
+    await expect(verifyAppleIdentityToken(`${valid.split('.').slice(0, 2).join('.')}.invalid-signature`, 'apple-subject', 'nonce-value')).rejects.toThrow('apple_identity_invalid');
+  });
+  it('uses Apple form requests without retrying a consumed authorization code, and requires revocation success', async () => {
+    const signing = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    vi.stubEnv('APPLE_TEAM_ID', 'TA9D227XR9'); vi.stubEnv('APPLE_SIGN_IN_KEY_ID', 'key123'); vi.stubEnv('APPLE_SIGN_IN_PRIVATE_KEY', signing.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()); vi.stubEnv('APPLE_NATIVE_CLIENT_ID', 'com.bettereveryday.fitness');
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => { calls.push([url, options]); return { ok: true, status: 200, json: async () => url.endsWith('/auth/token') ? { id_token: 'server-id-token', refresh_token: 'refresh' } : {} }; }));
+    await expect(exchangeAppleCode('authorization-code')).resolves.toMatchObject({ refresh_token: 'refresh' });
+    await expect(revokeAppleToken('refresh', 'refresh_token')).resolves.toBeUndefined();
+    expect(calls).toHaveLength(2);
+    const exchangeForm = new URLSearchParams(String(calls[0][1]?.body));
+    expect(exchangeForm.get('grant_type')).toBe('authorization_code');
+    expect(exchangeForm.get('client_id')).toBe('com.bettereveryday.fitness');
+    const clientSecret = exchangeForm.get('client_secret')!;
+    const decodeJwtPart = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+    const [encodedHeader, encodedPayload] = clientSecret.split('.');
+    expect(decodeJwtPart(encodedHeader)).toMatchObject({ alg: 'ES256', kid: 'key123' });
+    expect(decodeJwtPart(encodedPayload)).toMatchObject({ iss: 'TA9D227XR9', sub: 'com.bettereveryday.fitness', aud: 'https://appleid.apple.com' });
+    expect(Number(decodeJwtPart(encodedPayload).exp) - Number(decodeJwtPart(encodedPayload).iat)).toBeLessThanOrEqual(300);
+    expect(String(calls[1][1]?.body)).toContain('token_type_hint=refresh_token');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    await expect(revokeAppleToken('refresh', 'refresh_token')).rejects.toThrow('apple_revocation_failed');
+  });
+  it('consumes an Apple challenge exactly once and rejects cross-account use', async () => {
+    const t = convexTest(schema, modules);
+    const created = await t.mutation(internal.accountDeletion.createAppleChallenge, { owner: 'owner-a', clerkUserId: 'user-a', receipt, appleSubject: 'apple-a', nonceHash: 'nonce-a' });
+    await expect(t.mutation(internal.accountDeletion.consumeAppleChallenge, { challengeId: created.challengeId, owner: 'owner-b', clerkUserId: 'user-b', receipt })).rejects.toThrow('Apple authorization challenge is invalid');
+    await expect(t.mutation(internal.accountDeletion.consumeAppleChallenge, { challengeId: created.challengeId, owner: 'owner-a', clerkUserId: 'user-a', receipt })).resolves.toMatchObject({ appleSubject: 'apple-a' });
+    await expect(t.mutation(internal.accountDeletion.consumeAppleChallenge, { challengeId: created.challengeId, owner: 'owner-a', clerkUserId: 'user-a', receipt })).rejects.toThrow('Apple authorization challenge has expired');
+  });
+  it('rejects an expired Apple challenge without starting deletion work', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T12:00:00.000Z'));
+    const t = convexTest(schema, modules);
+    const created = await t.mutation(internal.accountDeletion.createAppleChallenge, { owner: 'owner-a', clerkUserId: 'user-a', receipt, appleSubject: 'apple-a', nonceHash: 'nonce-a' });
+    vi.setSystemTime(new Date('2026-12-01T12:10:00.001Z'));
+    await expect(t.mutation(internal.accountDeletion.consumeAppleChallenge, { challengeId: created.challengeId, owner: 'owner-a', clerkUserId: 'user-a', receipt })).rejects.toThrow('Apple authorization challenge has expired');
+    expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
 });
 
@@ -119,7 +186,7 @@ describe('external deletion services with mocked APIs', () => {
 describe('account deletion configuration', () => {
   it('rejects an unauthenticated request before token verification', async () => {
     const t = convexTest(schema, modules);
-    await expect(t.action(api.accountDeletionActions.request, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Authentication required');
+    await expect(t.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Authentication required');
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('rejects an authenticated request with missing server settings without starting cleanup', async () => {
@@ -127,7 +194,7 @@ describe('account deletion configuration', () => {
     vi.stubEnv('CLERK_FRONTEND_API_URL', 'https://clerk.example');
     const t = convexTest(schema, modules);
     const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await expect(owner.action(api.accountDeletionActions.request, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow(/Account deletion is not configured \(missing: CLERK_JWT_KEY, CLERK_SECRET_KEY, REVENUECAT_SECRET_KEY, REVENUECAT_PROJECT_ID\)/);
+    await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow(/Account deletion is not configured \(missing: CLERK_JWT_KEY, CLERK_SECRET_KEY, REVENUECAT_SECRET_KEY, REVENUECAT_PROJECT_ID\)/);
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('treats an invalid fresh session token as failed reverification', async () => {
@@ -138,7 +205,7 @@ describe('account deletion configuration', () => {
     vi.stubEnv('REVENUECAT_PROJECT_ID', 'test-project');
     const t = convexTest(schema, modules);
     const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await expect(owner.action(api.accountDeletionActions.request, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Recent authentication required');
+    await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Recent authentication required');
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('rejects expired, stale-factor, and wrong-account signed tokens without a deletion job', async () => {
@@ -157,7 +224,7 @@ describe('account deletion configuration', () => {
     const t = convexTest(schema, modules);
     const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     for (const token of [signed('user_A', [0, -1], -60), signed('user_A', [11, -1], 60), signed('user_B', [0, -1], 60)]) {
-      await expect(owner.action(api.accountDeletionActions.request, { confirmation: 'DELETE', sessionToken: token, receipt })).rejects.toThrow('Recent authentication required');
+      await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: token, receipt })).rejects.toThrow('Recent authentication required');
     }
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });

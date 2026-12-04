@@ -40,14 +40,17 @@ export function resolveRevenueCatApiKey(input: {
   development: boolean;
   platform: 'android' | 'ios';
   testKey: string | undefined;
+  /** A separate RevenueCat development-project iOS key for Apple sandbox tests. */
+  developmentIosKey?: string | undefined;
   androidKey: string | undefined;
   iosKey: string | undefined;
 }): RevenueCatKeyConfiguration {
   const apiKey = input.development
-    ? input.testKey
+    ? input.platform === 'ios' && input.developmentIosKey ? input.developmentIosKey : input.testKey
     : input.platform === 'android' ? input.androidKey : input.iosKey;
   if (!apiKey) return { apiKey: undefined, error: input.development ? 'RevenueCat Test Store key is missing.' : 'RevenueCat production key is missing.' };
-  if (input.development && !apiKey.startsWith('test_')) return { apiKey, error: 'Only a RevenueCat Test Store public key is allowed here.' };
+  if (input.development && input.platform === 'ios' && input.developmentIosKey && !apiKey.startsWith('appl_')) return { apiKey, error: 'RevenueCat development iOS key is invalid.' };
+  if (input.development && !input.developmentIosKey && !apiKey.startsWith('test_')) return { apiKey, error: 'Only a RevenueCat Test Store public key is allowed here.' };
   if (!input.development && apiKey.startsWith('test_')) return { apiKey, error: 'RevenueCat Test Store is disabled in release builds.' };
   // RevenueCat issues app-specific public keys. Validating the public prefix
   // prevents a cross-platform key from turning a StoreKit build into a
@@ -72,6 +75,21 @@ export function activeEntitlements(info: CustomerInfo | null, entitlementId?: st
   if (!info) return [];
   const ids = Object.keys(info.entitlements.active);
   return entitlementId ? ids.filter(id => id === entitlementId) : ids;
+}
+
+/**
+ * Public, development-safe evidence for an entitlement investigation. Product
+ * and entitlement identifiers describe dashboard configuration; this never
+ * contains a customer identifier, receipt, purchase date, or SDK key.
+ */
+export function customerInfoEntitlementSnapshot(info: CustomerInfo | null, entitlementId: string) {
+  return {
+    expectedEntitlementActive: hasPremium(info, entitlementId),
+    activeEntitlementIds: Object.keys(info?.entitlements.active ?? {}),
+    knownEntitlementIds: Object.keys(info?.entitlements.all ?? {}),
+    activeSubscriptionProductIds: info?.activeSubscriptions ?? [],
+    purchasedProductIds: info?.allPurchasedProductIdentifiers ?? [],
+  };
 }
 
 export function isPurchaseCancelled(error: unknown): boolean {

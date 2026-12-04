@@ -47,7 +47,7 @@ Before enabling the release gate:
 
 1. In Apple Developer, enable **Associated Domains** for the existing App ID. The committed Expo configuration emits `webcredentials:clerk.cubyfit.app`; this is not a universal link.
 2. In the **production** Clerk instance, open **Native applications**, enable the **Native API**, and add or verify the iOS application with exact App ID Prefix `TA9D227XR9` and bundle identifier `com.bettereveryday.fitness`. In **SSO connections**, confirm Apple is enabled for sign-up and sign-in.
-3. Establish and test a supported server-side Apple token revocation before deletion. Clerk documentation does not state that deleting the Clerk user revokes Apple authorization. Do not put the Apple private key or signed client secret in Expo; use trusted Convex secrets only after the provider-token/client-ID behavior is confirmed.
+3. The native deletion-only authorization, server-side Apple code exchange, and token revocation path is implemented locally. Follow [APPLE_TOKEN_REVOCATION_SETUP.md](APPLE_TOKEN_REVOCATION_SETUP.md) to add Convex-only secrets and complete physical-device validation. Deleting a Clerk user does not itself revoke Apple authorization. Do not put the Apple private key or signed client secret in Expo.
 4. Only then set both `EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED=true` and `EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED=true` in the intended EAS environment.
 5. Create and install an iOS development build, then test on a physical iPhone. The Expo Apple button is rendered only when the flags are enabled and `AppleAuthentication.isAvailableAsync()` confirms the device supports it.
 

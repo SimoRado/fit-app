@@ -23,7 +23,7 @@ import { BottomSheet } from '../../ui/BottomSheet';
 import { fonts, brand } from '../../ui/theme';
 import { reconcileReminders } from '../../services/reminders';
 import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
-import { CircleButton, EmptyAction, MiniBar, SectionLink, isLight, useEntering, usePalette, type VoltIcon } from '../../ui/voltKit';
+import { CircleButton, EmptyAction, MiniBar, SectionLink, isLight, usePalette, type VoltIcon } from '../../ui/voltKit';
 import { CubyMark } from '../../ui/CubyMark';
 import { HabitEditor } from '../../ui/HabitEditor';
 import { HabitGlyph, groupColors } from '../../ui/HabitVisuals';
@@ -31,6 +31,7 @@ import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMont
 import { habitCell } from '../../ui/HistoryCalendar';
 import { deviceUses12h } from '../../ui/WheelTimePicker';
 import { useReducedMotion } from '../../ui/motion';
+import { markInteraction, startInteraction, type InteractionTrace } from '../../core/perf';
 import { DayPanel, HabitHistorySheet } from '../../ui/HabitHistorySheet';
 import { isFeatureLimitError } from '../../services/featureLimits';
 import { useSubscription } from '../../state/subscriptions';
@@ -162,23 +163,26 @@ export default function Habits() {
   const nowIndex = selected === today ? nowLineIndex(timed.map(habit => reminderTimes(habit)[0]), nowTime) : null;
 
   /** Optimistic: the row, counter, bar and calendar update at once; SQLite then persists. */
-  async function setCompletion(id: string, completed: boolean) {
+  async function setCompletion(id: string, completed: boolean, trace?: InteractionTrace | null) {
     const without = (rows: HabitCompletion[]) => rows.filter(row => !(row.habit_id === id && row.day === today));
+    markInteraction(trace, 'handler-started');
     setTrack(state => ({ ...state, completions: completed ? [...without(state.completions), { id: `local-${id}`, habit_id: id, day: today, created_at: new Date().toISOString() }] : without(state.completions) }));
-    try { await repo.setHabitCompletion(id, today, completed); changed(); }
-    catch (error) { setTrack(state => ({ ...state, completions: completed ? without(state.completions) : state.completions })); changed(); message(error); }
+    markInteraction(trace, 'optimistic-state-updated');
+    try { await repo.setHabitCompletion(id, today, completed); markInteraction(trace, 'sqlite-write-completed'); changed(); }
+    catch (error) { markInteraction(trace, 'sqlite-write-failed'); setTrack(state => ({ ...state, completions: completed ? without(state.completions) : state.completions })); changed(); message(error); }
   }
   /**
    * Measured habit step (+increment or −increment). The screen updates at once with the same
    * maths SQLite applies; the write itself is an atomic read-add-write, so rapid taps are
    * serialised and none is lost or counted twice. One reload follows the last pending write.
    */
-  async function changeAmount(habit: Habit, delta: number) {
+  async function changeAmount(habit: Habit, delta: number, trace?: InteractionTrace | null) {
     const day = selected;
     pendingWrites.current++;
     setTrack(state => { const next = applyAmountDelta(state.progress, state.completions, habit, day, delta); return { progress: next.progress, completions: next.completions }; });
-    try { await repo.addHabitAmount(habit.id, day, delta); }
-    catch (error) { message(error); }
+    markInteraction(trace, 'handler-started');
+    try { await repo.addHabitAmount(habit.id, day, delta); markInteraction(trace, 'sqlite-write-completed'); }
+    catch (error) { markInteraction(trace, 'sqlite-write-failed'); message(error); }
     finally { pendingWrites.current--; if (pendingWrites.current === 0) changed(); }
   }
   async function resetAmount(habit: Habit) { try { await repo.setHabitAmount(habit.id, selected, 0); changed(); } catch (error) { message(error); } }
@@ -225,9 +229,9 @@ export default function Habits() {
     finally { setTimeout(() => { creating.current = false; }, 600); }
   }
   /** The round control: yes/no toggles; measured adds one increment until the target (no accidental over-adding). */
-  const primary = (habit: Habit) => {
-    if (habit.habit_type === 'quantity') return selected <= today && !isDone(habit) ? changeAmount(habit, habit.increment ?? 1) : undefined;
-    if (selected === today) return setCompletion(habit.id, !isDone(habit));
+  const primary = (habit: Habit, trace?: InteractionTrace | null) => {
+    if (habit.habit_type === 'quantity') return selected <= today && !isDone(habit) ? changeAmount(habit, habit.increment ?? 1, trace) : undefined;
+    if (selected === today) return setCompletion(habit.id, !isDone(habit), trace);
     return undefined;
   };
   const canAct = (habit: Habit) => habit.habit_type === 'quantity' ? selected <= today && !isDone(habit) : selected === today;
@@ -296,15 +300,15 @@ export default function Habits() {
 
     <SectionLink title="Schedule" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12 }}>{timed.length} planned</Text><CircleButton icon="add" tone="accent" size={30} label="New habit at a time" onPress={() => setEditor({ habit: null, mode: 'time' })}/></View>}/>
     {timed.length ? <View>
-      <View pointerEvents="none" style={{ position: 'absolute', left: 46 + 8 + 26, top: 16, bottom: 16, width: 0, borderLeftWidth: 1.5, borderStyle: 'dashed', borderColor: p.borderStrong }}/>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 46 + 8 + 26, top: 16, bottom: 16, width: 0, borderLeftWidth: 1.5, borderColor: p.borderStrong }}/>
       {timed.map((habit, index) => <React.Fragment key={habit.id}>
         {nowIndex === index && <NowMarker/>}
-        <HabitRow habit={habit} index={index} time={reminderTimes(habit)[0]} hour12={hour12} now={selected === today ? nowTime : null} done={isDone(habit)} ratio={ratio(habit)} progress={habitProgressOn(progress, habit.id, selected)} streak={habitStreak(habit, completions).current} canAct={canAct(habit)} onPrimary={() => primary(habit)} onMore={() => openMenu(habit)}/>
+        <HabitRow habit={habit} time={reminderTimes(habit)[0]} hour12={hour12} now={selected === today ? nowTime : null} done={isDone(habit)} ratio={ratio(habit)} progress={habitProgressOn(progress, habit.id, selected)} streak={habitStreak(habit, completions).current} canAct={canAct(habit)} onPrimary={trace => primary(habit, trace)} onMore={() => openMenu(habit)}/>
       </React.Fragment>)}
     </View> : <EmptyAction text="Give a habit a time to see it on your schedule." icon="time-outline" onPress={() => setEditor({ habit: null, mode: 'time' })}/>}
 
     <SectionLink title="Anytime" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12 }}>whenever suits you</Text><CircleButton icon="add" tone="accent" size={30} label="New anytime habit" onPress={() => setEditor({ habit: null, mode: 'anytime' })}/></View>}/>
-    {anytime.length ? anytime.map((habit, index) => <HabitRow key={habit.id} habit={habit} index={index} hour12={hour12} now={null} done={isDone(habit)} ratio={ratio(habit)} progress={habitProgressOn(progress, habit.id, selected)} streak={habitStreak(habit, completions).current} canAct={canAct(habit)} onPrimary={() => primary(habit)} onMore={() => openMenu(habit)}/>)
+    {anytime.length ? anytime.map(habit => <HabitRow key={habit.id} habit={habit} hour12={hour12} now={null} done={isDone(habit)} ratio={ratio(habit)} progress={habitProgressOn(progress, habit.id, selected)} streak={habitStreak(habit, completions).current} canAct={canAct(habit)} onPrimary={trace => primary(habit, trace)} onMore={() => openMenu(habit)}/>)
       : <EmptyAction text="Add something to do anytime, like water" onPress={() => setEditor({ habit: null, mode: 'anytime' })}/>}
     {due.length === 0 && <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>No habits are scheduled on this day. Manage shows every habit.</Text>}
     {selected !== today && <View style={{ padding: 12, borderRadius: 14, backgroundColor: isLight(p) ? p.soft1 : p.card2 }}><Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>{selected < today ? 'Viewing a past day. Measured habits can still be adjusted; yes/no habits can only be checked off for today.' : 'Viewing a future day. Habits can be completed on the day itself.'}</Text></View>}
@@ -390,22 +394,25 @@ function NowMarker() {
 }
 
 /** Schedule / Anytime row. Memoised so toggling one habit re-renders only that row. */
-const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio, progress, streak, canAct, index, onPrimary, onMore }: { habit: Habit; time?: string; hour12: boolean; now: string | null; done: boolean; ratio: number; progress?: HabitProgress; streak: number; canAct: boolean; index: number; onPrimary: () => unknown; onMore: () => void }) {
+const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio, progress, streak, canAct, onPrimary, onMore }: { habit: Habit; time?: string; hour12: boolean; now: string | null; done: boolean; ratio: number; progress?: HabitProgress; streak: number; canAct: boolean; onPrimary: (trace: InteractionTrace | null) => unknown; onMore: () => void }) {
   const p = usePalette();
   const reduced = useReducedMotion();
-  const entering = useEntering(index);
   const quantity = habit.habit_type === 'quantity';
   const colors = groupColors(p, habitGroup(habit.category));
   const duration = habitDurationMinutes(habit);
   const left = time && now ? minutesLeft(time, duration, now) : null;
   const fill = useSharedValue(done ? 1 : 0);
+  const primaryTrace = useRef<InteractionTrace | null>(null);
   useEffect(() => { fill.value = reduced ? Number(done) : withTiming(Number(done), { duration: 220 }); }, [done, fill, reduced]);
-  const capsuleStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(fill.value, [0, 1], [colors.soft, colors.solid]) }), [colors.soft, colors.solid]);
+  const capsuleStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(fill.value, [0, 1], [colors.soft, colors.solid]) }));
   const sub = time ? (left !== null ? `${left} min left` : scheduleLine(time, duration, hour12)) : frequencyLabel(habit);
   const amount = quantity ? amountLabel(habit, progress) : null;
   // Taller capsule only when a real duration is stored (references 7: Read 20 min, Study 1 h).
   const capsuleHeight = duration ? Math.min(108, 52 + Math.round(Math.min(duration, 90) / 90 * 48)) : 52;
-  return <Animated.View entering={entering}>
+  // iOS keeps every nested Pressable in this row in the native hit-test tree.
+  // Other screen motion remains intact; this avoids an entering-layout wrapper
+  // around the controls reported as unresponsive on physical devices.
+  return <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
         {time !== undefined && <Text style={{ width: 46, alignSelf: 'flex-start', paddingTop: 6, color: p.muted, fontFamily: fonts.semibold, fontSize: 11.5 }}>{time}</Text>}
         <Animated.View style={[{ width: 52, height: capsuleHeight, borderRadius: 26, alignItems: 'center', justifyContent: 'center', borderWidth: left !== null && !done ? 2 : 0, borderColor: colors.solid }, capsuleStyle]}>
@@ -418,12 +425,15 @@ const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio,
         </Pressable>
         <Pressable disabled={!canAct} accessibilityRole={quantity ? 'button' : 'checkbox'} accessibilityState={{ checked: done, disabled: !canAct }}
           accessibilityLabel={quantity ? (done ? `${habit.name}, target reached, ${amount}` : `Add ${habit.increment ?? 1} ${habit.unit ?? ''} to ${habit.name}, ${amount}`) : `Complete ${habit.name}`}
-          accessibilityHint={quantity && done ? 'Use the more actions button to correct the amount' : undefined} hitSlop={6} onPress={() => { void onPrimary(); }}>
+          accessibilityHint={quantity && done ? 'Use the more actions button to correct the amount' : undefined} hitSlop={6}
+          onPressIn={() => { primaryTrace.current = startInteraction('habits', quantity ? 'progress-control' : 'completion-control'); }}
+          onPress={() => { markInteraction(primaryTrace.current, 'press'); void onPrimary(primaryTrace.current); }}
+          onPressOut={() => markInteraction(primaryTrace.current, 'press-out')}>
           <ProgressCheck ratio={ratio} done={done} quantity={quantity} enabled={canAct || done} solid={colors.solid} ink={colors.ink}/>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={`More actions for ${habit.name}`} hitSlop={6} onPress={onMore} style={{ width: 30, height: 34, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="ellipsis-horizontal" size={18} color={p.muted}/></Pressable>
       </View>
-  </Animated.View>;
+  </View>;
 });
 
 /**
@@ -440,14 +450,17 @@ function ProgressCheck({ ratio, done, quantity, enabled, solid, ink }: { ratio: 
   useEffect(() => { ring.value = reduced ? ratio : withTiming(ratio, { duration: 320 }); }, [ratio, reduced, ring]);
   useEffect(() => { full.value = reduced ? Number(done) : withTiming(Number(done), { duration: 200 }); }, [done, full, reduced]);
   const ringProps = useAnimatedProps(() => ({ strokeDashoffset: CIRC * (1 - ring.value) }));
-  const fillStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(full.value, [0, 1], ['rgba(0,0,0,0)', solid]), transform: [{ scale: 0.92 + 0.08 * full.value }] }), [solid]);
+  const fillStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(full.value, [0, 1], ['rgba(0,0,0,0)', solid]), transform: [{ scale: 0.92 + 0.08 * full.value }] }));
   return <View style={{ width: RING, height: RING, opacity: enabled ? 1 : 0.4 }}>
-    <Svg width={RING} height={RING} style={{ position: 'absolute' }}>
+    {/* Decorative SVG layers must never become the native hit-test target. On iOS an
+        absolutely positioned react-native-svg view can otherwise consume the tap
+        before this row's enclosing Pressable receives it. */}
+    <Svg pointerEvents="none" width={RING} height={RING} style={{ position: 'absolute' }}>
       <Circle cx={RING / 2} cy={RING / 2} r={RADIUS} stroke={p.borderStrong} strokeWidth={STROKE - 1} fill="none"/>
       {quantity && <AnimatedCircle cx={RING / 2} cy={RING / 2} r={RADIUS} stroke={solid} strokeWidth={STROKE} fill="none" strokeLinecap="round"
         strokeDasharray={`${CIRC} ${CIRC}`} animatedProps={ringProps} transform={`rotate(-90 ${RING / 2} ${RING / 2})`}/>}
     </Svg>
-    <Animated.View style={[{ width: RING, height: RING, borderRadius: RING / 2, alignItems: 'center', justifyContent: 'center' }, fillStyle]}>
+    <Animated.View pointerEvents="none" style={[{ width: RING, height: RING, borderRadius: RING / 2, alignItems: 'center', justifyContent: 'center' }, fillStyle]}>
       {done ? <Ionicons name="checkmark" size={17} color={ink}/> : quantity ? <Ionicons name="add" size={17} color={p.accent}/> : null}
     </Animated.View>
   </View>;

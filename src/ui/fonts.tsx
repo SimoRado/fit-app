@@ -4,7 +4,7 @@ import { fonts } from './theme';
 
 const FontContext = createContext(false);
 export function AppFonts({ children }: { children: React.ReactNode }) {
-  const [loaded] = useFonts({
+  const [loaded, error] = useFonts({
     [fonts.display]: require('../../assets/fonts/BricolageGrotesque-700.ttf'),
     [fonts.displayHeavy]: require('../../assets/fonts/BricolageGrotesque-800.ttf'),
     [fonts.body]: require('../../assets/fonts/Figtree-400.ttf'),
@@ -14,6 +14,10 @@ export function AppFonts({ children }: { children: React.ReactNode }) {
     [fonts.arabic]: require('../../assets/fonts/IBMPlexSansArabic-Regular.ttf'),
     [fonts.arabicBold]: require('../../assets/fonts/IBMPlexSansArabic-Bold.ttf'),
   });
-  return <FontContext.Provider value={loaded}>{children}</FontContext.Provider>;
+  // Auth routes mount first. Rendering them before their runtime font map is
+  // ready causes an obvious system-font first frame on iOS. An error still
+  // permits the app to render with a fallback rather than hanging indefinitely.
+  const ready = loaded || Boolean(error);
+  return <FontContext.Provider value={loaded}>{ready ? children : null}</FontContext.Provider>;
 }
 export const useAppFonts = () => useContext(FontContext);

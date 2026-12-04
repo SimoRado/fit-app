@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -11,10 +11,11 @@ import { Key, t } from '../../core/i18n';
 import { fonts, radii } from '../../ui/theme';
 import { useVoltTheme } from '../../ui/VoltThemeProvider';
 import { primaryTabRoutes, secondaryTabRoutes } from '../../core/voltNavigation';
-import { markTabPress } from '../../core/perf';
+import { markTabPhase, markTabPress } from '../../core/perf';
 import { TabMotionProvider, useReducedMotion, useTabMotion } from '../../ui/motion';
 import { candyStyle } from '../../ui/LotusArt';
 import type { Palette } from '../../ui/theme';
+import { reconcilePendingTabKey, visualTabKey } from '../../core/tabSelection';
 
 const items: Record<string, { label: Key; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
   index: { label: 'home', icon: 'home-outline' },
@@ -35,7 +36,7 @@ function AnimatedTab({ title, icon, selected, width, palette, activeText, active
     width: interpolate(progress.value, [0, 1], [width, width * 2.7]),
     gap: interpolate(progress.value, [0, 1], [0, 6]),
     transform: [{ scale: pressed.value }],
-  }), [width]);
+  }));
   // Lotus `.tabs .tab.on`: the candy gradient pill fades in under the icon and label.
   const fillStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const labelStyle = useAnimatedStyle(() => ({
@@ -44,7 +45,7 @@ function AnimatedTab({ title, icon, selected, width, palette, activeText, active
     // Space between the icon and the selected label; collapses with the label.
     marginStart: interpolate(progress.value, [0, 1], [0, 7]),
     transform: [{ translateX: interpolate(progress.value, [0, 1], [-5, 0]) }],
-  }), [width]);
+  }));
   return <Animated.View style={[{ height: '100%', borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }, selected ? { boxShadow: `0px 8px 20px -6px ${palette.candyGlow}` } : null, tabStyle]}>
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: radii.pill }, candyStyle(palette, 'none'), fillStyle]}/>
     <Pressable accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={title} onPress={onPress} onLongPress={onLongPress}
@@ -66,18 +67,40 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const barWidth = Math.min(width - 24, 540);
   const tabBaseWidth = Math.max(30, (barWidth - 10 - 16) / (5 + 1.7));
   const light = appearance === 'shore';
+  const committedKey = state.routes[state.index]?.key;
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const pendingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Clear as soon as React Navigation commits the destination. A bounded
+  // fallback prevents an interrupted/deep-link navigation from leaving visual
+  // state stuck forever; it never changes navigator state itself.
+  useEffect(() => {
+    setPendingKey(current => reconcilePendingTabKey(committedKey, current));
+    return undefined;
+  }, [committedKey]);
+  useEffect(() => () => { if (pendingTimeout.current) clearTimeout(pendingTimeout.current); }, []);
   // Prototype `.tabs`: 12px inset, 5px padding, 28px radius, 44px tabs, active tab flex 2.7.
-  return <View style={{ position: 'absolute', bottom: 12 + insets.bottom, left: 12, right: 12, maxWidth: 540, alignSelf: 'center', height: 54, padding: 5, borderRadius: 28, backgroundColor: palette.navBackground, borderWidth: light && palette.style === 'lotus' ? 0 : 1,  borderColor: light ? 'rgba(11,20,70,0.05)' : 'rgba(255,255,255,0.07)',
+  // Keep the navigator chrome above tab-page ScrollViews and their animated
+  // content. Explicit stacking is needed on iOS when a tab screen has a
+  // transformed PageReveal ancestor; Android also uses elevation for parity.
+  return <View style={{ position: 'absolute', zIndex: 20, elevation: 20, bottom: 12 + insets.bottom, left: 12, right: 12, maxWidth: 540, alignSelf: 'center', height: 54, padding: 5, borderRadius: 28, backgroundColor: palette.navBackground, borderWidth: light && palette.style === 'lotus' ? 0 : 1,  borderColor: light ? 'rgba(11,20,70,0.05)' : 'rgba(255,255,255,0.07)',
     // Lotus `.tabs`: 0 12px 32px rgba(42,9,80,.14), 0 0 0 1px rgba(42,9,80,.04), 0 22px 46px -10px rgba(185,138,240,.55)
     boxShadow: palette.style === 'volt' ? (light ? '0px 10px 26px rgba(11,20,70,0.14)' : '0px 10px 26px rgba(0,0,0,0.55)') : light ? '0px 12px 32px rgba(42,9,80,0.14), 0px 0px 0px 1px rgba(42,9,80,0.04), 0px 22px 46px -10px rgba(185,138,240,0.55)' : '0px 12px 32px rgba(0,0,0,0.55), 0px 18px 40px -14px rgba(226,110,229,0.25)' }}>
     <View style={{ flex: 1, flexDirection: language === 'ar' ? 'row-reverse' : 'row', gap: 4 }}>
       {state.routes.map((route, index) => {
         const item = items[route.name];
         if (!item) return null;
-        const active = state.index === index || (state.routes[state.index]?.name === 'profile' && route.name === 'index');
+        const visualKey = visualTabKey(committedKey, pendingKey);
+        const active = visualKey === route.key || (state.routes[state.index]?.name === 'profile' && route.name === 'index');
         const title = t(language, item.label);
         return <AnimatedTab key={route.key} title={title} icon={item.icon} selected={active} width={tabBaseWidth} palette={palette} activeText={palette.navActiveText} activeIcon={palette.navActiveIcon} inactiveText={palette.muted}
-          onPress={() => { const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true }); if (state.index !== index && !event.defaultPrevented) { markTabPress(route.name); reveal(route.name); navigateToTab(route.key); } }}
+          onPress={() => {
+            const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (state.index !== index && !event.defaultPrevented) {
+              markTabPress(route.name); setPendingKey(route.key); markTabPhase(route.name, 'selection feedback'); reveal(route.name); navigateToTab(route.key);
+              if (pendingTimeout.current) clearTimeout(pendingTimeout.current);
+              pendingTimeout.current = setTimeout(() => setPendingKey(current => current === route.key ? null : current), 1500);
+            }
+          }}
           onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}/>;
       })}
     </View>

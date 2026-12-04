@@ -33,6 +33,15 @@ describe('Clerk Apple authentication readiness', () => {
     expect(appleAuthMode({ ...options, systemAvailable: false })).toBeNull();
   });
 
+  it('permits an unverified Apple flow only in an explicitly opted-in development client', () => {
+    const testing = { platform: 'ios', runtime: 'development-client' as const, nativeEnabled: true, deletionRevocationVerified: false, developmentTestingEnabled: true, browserEnabled: false, systemAvailable: true };
+    expect(appleAuthMode(testing)).toBe('native');
+    expect(appleAvailabilityReason({ ...testing, availabilityChecked: true })).toBe('ios-development-testing-only');
+    expect(appleAuthMode({ ...testing, runtime: 'standalone' })).toBeNull();
+    expect(appleAuthMode({ ...testing, developmentTestingEnabled: false })).toBeNull();
+    expect(appleAuthUnavailableMessage({ ...testing, runtime: 'standalone', availabilityChecked: true })).toMatch(/account-deletion safeguards/);
+  });
+
   it('uses Clerk browser OAuth only on configured Android native builds', () => {
     const options = { platform: 'android', runtime: 'development-client' as const, nativeEnabled: false, deletionRevocationVerified: false, browserEnabled: true, systemAvailable: false };
     expect(appleAuthMode(options)).toBe('browser');
@@ -53,6 +62,7 @@ describe('Clerk Apple authentication readiness', () => {
     const socialAuth = readFileSync(join(process.cwd(), 'src/ui/SocialAuth.tsx'), 'utf8');
     expect(socialAuth).toContain("process.env.EXPO_PUBLIC_CLERK_APPLE_ANDROID_OAUTH_ENABLED === 'true'");
     expect(socialAuth).toContain("process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED === 'true'");
+    expect(socialAuth).toContain("process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_DEVELOPMENT_TESTING_ENABLED === 'true'");
     expect(socialAuth).toContain("iosDeletionRevocationVerified: appleDeletionRevocationVerified");
   });
 

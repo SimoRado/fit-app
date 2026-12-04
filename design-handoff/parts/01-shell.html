@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F5F9FF">
+<title>Cubyfit Interactive Prototype</title>
+<meta name="description" content="Standalone interactive HTML recreation of the current Cubyfit mobile app frontend, for the design department. No backend, no network.">
+<!--
+  CUBYFIT INTERACTIVE PROTOTYPE  -  single self-contained file
+  =============================================================
+  Sections (search for the numbered banners):
+    1. Embedded assets and fonts      (base64 @font-face + background art, inside <style>)
+    2. Global design tokens           (colour palettes + spacing/radii/typography/motion)
+    3. Shared CSS components
+    4. Screen-specific styles
+   10b. Designer preview CSS          (the left toolbar - not part of the app)
+    5. Mock data                      (inside <script>)
+    6. Shared UI rendering functions
+    7. Screen rendering functions     (7a auth/onboarding ... 7e profile/pro/misc)
+    8. Client-side routing            (hash based)
+    9. Interaction handlers
+   10. Designer preview tools
+  Everything is plain, un-minified code. See README.md for how to edit tokens.
+-->
+<style>
+/* ==========================================================================
+   1. EMBEDDED ASSETS AND FONTS
+   Subsetted copies of the app's bundled fonts (Bricolage Grotesque 700/800,
+   Figtree 400-700, IBM Plex Sans Arabic) and the Ionicons glyphs the app uses.
+   ========================================================================== */
+/*{{ASSET_CSS}}*/
+
+/*{{TOKENS_CSS}}*/
+
+/*{{COMPONENT_CSS}}*/
+
+/*{{SCREEN_CSS}}*/
+
+/*{{DESIGNER_CSS}}*/
+</style>
+</head>
+<body class="panel-open">
+
+<!-- Designer toolbar (outside the phone; NOT Cubyfit functionality) -->
+<aside id="designer" aria-label="Designer toolbar"></aside>
+
+<main id="stage">
+  <button id="paneltoggle" type="button">⚙ Designer</button>
+  <div id="device" class="framed">
+    <div id="island"></div>
+    <div id="vp" data-style="volt" data-mode="light" lang="en" dir="ltr">
+      <div id="bg" aria-hidden="true"></div>
+      <div id="screens"></div>
+      <nav id="tabbar" aria-label="Primary"></nav>
+      <div id="overlay"></div>
+      <div id="toast" role="status"></div>
+      <!-- fake OS chrome (status bar + home indicator) -->
+      <div id="statusbar" aria-hidden="true">
+        <span class="sb-time">9:41</span>
+        <span class="sb-icons">
+          <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5" width="3" height="7" rx="1" fill="currentColor"/><rect x="10" y="2.5" width="3" height="9.5" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg>
+          <svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 11.2 5.7 8.9a3.3 3.3 0 0 1 4.6 0L8 11.2Zm-4-4a6.1 6.1 0 0 1 8 0l-1.2 1.2a4.4 4.4 0 0 0-5.6 0L4 7.2Zm-2.4-2.4a9.5 9.5 0 0 1 12.8 0l-1.2 1.2a7.8 7.8 0 0 0-10.4 0L1.6 4.8Z" fill="currentColor"/></svg>
+          <svg width="26" height="12" viewBox="0 0 26 12"><rect x="0.5" y="0.5" width="22" height="11" rx="3.2" fill="none" stroke="currentColor" opacity=".45"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="2" height="4" rx="1" fill="currentColor" opacity=".5"/></svg>
+        </span>
+      </div>
+      <div id="homebar" aria-hidden="true"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+/*{{SCRIPT}}*/
+</script>
+</body>
+</html>

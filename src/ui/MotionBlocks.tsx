@@ -41,8 +41,8 @@ export function BloomSwitch({ value, onChange, label }: { value: boolean; onChan
   const reduced = useReducedMotion();
   const progress = useSharedValue(value ? 1 : 0);
   useEffect(() => { progress.value = reduced ? (value ? 1 : 0) : withTiming(value ? 1 : 0, { duration: 170, easing: Easing.out(Easing.cubic) }); }, [progress, reduced, value]);
-  const trackStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(progress.value, [0, 1], [palette.line3, palette.accent]) }), [palette]);
-  const knobStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(progress.value, [0, 1], [palette.card, palette.sun]), transform: [{ translateX: interpolate(progress.value, [0, 1], [0, 20]) }] }), [palette]);
+  const trackStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(progress.value, [0, 1], [palette.line3, palette.accent]) }));
+  const knobStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(progress.value, [0, 1], [palette.card, palette.sun]), transform: [{ translateX: interpolate(progress.value, [0, 1], [0, 20]) }] }));
   return <MotionPressable pressScale={0.95} accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={onChange} style={{ width: 50, height: 30, borderRadius: 15, justifyContent: 'center', padding: 4 }}>
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 15 }, trackStyle]}/>
     <Animated.View pointerEvents="none" style={[{ width: 22, height: 22, borderRadius: 11 }, knobStyle]}/>

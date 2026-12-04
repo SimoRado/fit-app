@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomerInfo, PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
-import { activeEntitlements, CUBYFIT_PRO_ENTITLEMENT_ID, hasPremium, isPurchaseCancelled, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo } from '../src/services/subscriptionLogic';
+import { activeEntitlements, CUBYFIT_PRO_ENTITLEMENT_ID, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo } from '../src/services/subscriptionLogic';
 
 describe('subscription logic', () => {
   it('uses only the annual, monthly and weekly packages returned by the current Offering', () => {
@@ -40,6 +40,9 @@ describe('subscription logic', () => {
   });
   it('keeps Development Test Store and Production SDK-key selection separate', () => {
     expect(resolveRevenueCatApiKey({ development: true, platform: 'android', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'test_development', error: null });
+    expect(resolveRevenueCatApiKey({ development: true, platform: 'ios', testKey: 'test_development', developmentIosKey: 'appl_development_ios', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'appl_development_ios', error: null });
+    expect(resolveRevenueCatApiKey({ development: true, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'test_development', error: null });
+    expect(resolveRevenueCatApiKey({ development: true, platform: 'ios', testKey: 'test_development', developmentIosKey: 'test_wrong_store', androidKey: 'goog_production', iosKey: 'appl_production' }).error).toMatch(/development iOS/);
     expect(resolveRevenueCatApiKey({ development: false, platform: 'android', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'goog_production', error: null });
     expect(resolveRevenueCatApiKey({ development: false, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'appl_production' })).toEqual({ apiKey: 'appl_production', error: null });
     expect(resolveRevenueCatApiKey({ development: false, platform: 'ios', testKey: 'test_development', androidKey: 'goog_production', iosKey: 'test_wrong_store' }).error).toMatch(/Test Store/);
@@ -51,6 +54,20 @@ describe('subscription logic', () => {
     const info = { entitlements: { active: {} } } as unknown as CustomerInfo;
     expect(activeEntitlements(info, 'premium')).toEqual([]);
     expect(activeEntitlements(info)).toEqual([]);
+  });
+  it('keeps enough non-sensitive purchase evidence to identify an unmapped dashboard product', () => {
+    const info = {
+      entitlements: { active: {}, all: { legacy_pro: {} } },
+      activeSubscriptions: ['com.cubyfit.monthly'],
+      allPurchasedProductIdentifiers: ['com.cubyfit.monthly'],
+    } as unknown as CustomerInfo;
+    expect(customerInfoEntitlementSnapshot(info, CUBYFIT_PRO_ENTITLEMENT_ID)).toEqual({
+      expectedEntitlementActive: false,
+      activeEntitlementIds: [],
+      knownEntitlementIds: ['legacy_pro'],
+      activeSubscriptionProductIds: ['com.cubyfit.monthly'],
+      purchasedProductIds: ['com.cubyfit.monthly'],
+    });
   });
   it('distinguishes cancellation from failures', () => {
     expect(isPurchaseCancelled({ userCancelled: true })).toBe(true);

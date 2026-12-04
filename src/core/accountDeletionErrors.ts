@@ -1,5 +1,5 @@
 /**
- * Turns a failed `accountDeletionActions.request` call into user-facing copy.
+ * Turns a failed account-deletion preparation/action call into user-facing copy.
  *
  * Only explicit pre-job validation errors can discard the receipt. A generic
  * server or network failure may arrive after the durable job was created, so
