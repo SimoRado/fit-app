@@ -4,6 +4,8 @@ export type Meal = 'breakfast' | 'lunch' | 'dinner' | 'snacks';
 export type Nutrients = { kcal: number; protein: number; carbs: number; fat: number };
 export type FoodInput = Nutrients & { name: string; meal: Meal; day: string; grams?: number | null };
 export const meals: Meal[] = ['breakfast', 'lunch', 'dinner', 'snacks'];
+/** The meal a new entry most likely belongs to at this local hour (Home's add-food card and the widget shortcut). */
+export const mealForHour = (hour: number): Meal => hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 20 ? 'dinner' : 'snacks';
 export const zeroNutrients = (): Nutrients => ({ kcal: 0, protein: 0, carbs: 0, fat: 0 });
 export const sumNutrients = (rows: Nutrients[]): Nutrients => rows.reduce((total, row) => ({ kcal: total.kcal + row.kcal, protein: total.protein + row.protein, carbs: total.carbs + row.carbs, fat: total.fat + row.fat }), zeroNutrients());
 export const calorieBalance = (target: number | null, consumed: number) => target === null ? { amount: consumed, label: 'KCAL CONSUMED', over: false } : consumed > target ? { amount: consumed - target, label: 'KCAL OVER', over: true } : { amount: target - consumed, label: 'KCAL LEFT', over: false };

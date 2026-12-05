@@ -29,6 +29,7 @@ const IOS_SKAD_NETWORK_IDENTIFIERS = `
 const withLocalAndroidBuildSettings = require('./plugins/withLocalAndroidBuildSettings');
 const withAndroidWorkManagerRoomKeepRule = require('./plugins/withAndroidWorkManagerRoomKeepRule');
 const withAndroidDevVariant = require('./plugins/withAndroidDevVariant');
+const withWidgetBackgrounds = require('./plugins/withWidgetBackgrounds');
 
 module.exports = ({ config }) => {
   const androidAppId = process.env.GOOGLE_ADMOB_APP_ID;
@@ -86,6 +87,8 @@ module.exports = ({ config }) => {
   return {
     ...config,
     plugins: [
+      // Before expo-widgets: its Xcode mod must create ExpoWidgetsTarget before this one adds the artwork.
+      withWidgetBackgrounds,
       ...(config.plugins ?? []),
       withLocalAndroidBuildSettings,
       withAndroidWorkManagerRoomKeepRule,

@@ -11,6 +11,11 @@ import { WidgetTimelineController, type TimelineWidgets } from './publishGate';
 
 let native: TimelineWidgets | null | undefined;
 
+/** Same clock rule as the Habits screen (`WheelTimePicker.deviceUses12h`), kept local so this module stays light. */
+function deviceUses12h() {
+  try { return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 !== false; } catch { return true; }
+}
+
 /** Native imports stay behind this boundary for Android, web, Expo Go and older dev clients. */
 export function nativeWidgets(): TimelineWidgets | null {
   if (Platform.OS !== 'ios' || Constants.appOwnership === 'expo') return null;
@@ -78,7 +83,7 @@ export async function publishNow(context: AccountContext) {
   const current = buildWidgetSnapshots({
     day: today, language: context.language, style: context.style, appearance: context.appearance,
     showData: pref.get('widgets:show-data') !== 'false', showNames: pref.get('widgets:show-names') === 'true',
-    ownerId: context.profileId, isPremium: context.isPremium,
+    ownerId: context.profileId, isPremium: context.isPremium, hour12: deviceUses12h(),
     habits, completions, progress, foods, nutritionTarget: target, workouts, openWorkout, routines, routineLinks, exercises, preferences, restDays: restDays.map(row => row.day), deck: parseDeck(pref.get(deckPreferenceKey)),
   });
   if (!validateSnapshots(current)) return;

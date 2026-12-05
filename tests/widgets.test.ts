@@ -55,11 +55,11 @@ describe('native widget snapshots', () => {
     const progress: HabitProgress = { id: 'p', habit_id: 'water', day, amount: 1, target_snapshot: 2, unit_snapshot: 'L', updated_at: day };
     const out = buildWidgetSnapshots(input({ habits: [quantity, yes, off], progress: [progress], completions: [{ id: 'c', habit_id: 'walk', day, created_at: day }], showNames: true })).habits;
     expect([out.done, out.total, out.ratio]).toEqual(['1', '2', 0.75]);
-    expect(out.items[0]).toMatchObject({ name: 'water', done: false, progress: '1 / 2 L' });
+    expect(out.small.items[0]).toMatchObject({ name: 'water', done: false, progress: '1 / 2 L', ratio: 0.5 });
   });
 
   it('handles no scheduled habits, all complete, edited and deleted habits', () => {
-    expect(buildWidgetSnapshots(input()).habits.message).toBe('No habits scheduled');
+    expect(buildWidgetSnapshots(input()).habits.message).toBe('Add your first habit in Cubyfit');
     const complete = { id: 'c', habit_id: 'walk', day, created_at: day };
     expect(buildWidgetSnapshots(input({ habits: [habit('walk')], completions: [complete] })).habits.message).toBe('Great work today');
     expect(buildWidgetSnapshots(input({ habits: [habit('walk', { archived: 1 })], completions: [complete] })).habits.total).toBe('0');
@@ -74,7 +74,8 @@ describe('native widget snapshots', () => {
     expect([planned.name, planned.status, planned.count, planned.exercises]).toEqual(['Strength day', 'Planned', '1 exercise', ['Squat']]);
     expect(buildWidgetSnapshots(input({ preferences, routines: [routine('r')], restDays: [day] })).workout.status).toBe('Rest day');
     expect(buildWidgetSnapshots(input({ routines: [routine('r')], preferences: [...preferences, { key: 'training.day-overrides.v1', value: JSON.stringify([{ day, kind: 'none' }]) }] })).workout.status).toBe('No workout planned');
-    expect(buildWidgetSnapshots(input({ preferences })).workout.status).toBe('No workout planned');
+    // A plan pointing at a routine that does not exist and no routines at all: the create-a-routine state.
+    expect(buildWidgetSnapshots(input({ preferences })).workout.status).toBe('No routines yet');
   });
 
   it('shows completed and active workout status from real sessions', () => {
@@ -100,11 +101,12 @@ describe('native widget snapshots', () => {
     const h = habit('private-name');
     const en = buildWidgetSnapshots(input({ habits: [h] }));
     const ar = buildWidgetSnapshots(input({ habits: [h], language: 'ar', style: 'lotus', appearance: 'abyss' }));
-    expect(ar.habits.title).toBe('العادات');
+    expect(ar.habits.title).toBe('عادات اليوم');
     expect(ar.habits.total).toBe('١');
     expect(ar.habits.rtl).toBe(true);
-    expect(ar.nutrition.theme.background).not.toBe(en.nutrition.theme.background);
-    expect(JSON.stringify(ar.habits.items)).not.toContain('private-name');
+    expect(ar.nutrition.theme.light.start).not.toBe(en.nutrition.theme.light.start);
+    expect(ar.nutrition.theme.style).toBe('lotus');
+    expect(JSON.stringify([ar.habits.small, ar.habits.medium, ar.habits.large])).not.toContain('private-name');
   });
 
   it('builds signed-out, hidden, unavailable and tomorrow-safe states', () => {

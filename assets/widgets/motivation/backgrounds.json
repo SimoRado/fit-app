@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "targets": { "square": [1152, 1152], "landscape": [1092, 546] },
+  "backgrounds": [
+    { "id": "lotus-flower", "file": "square/lotus-flower.webp", "orientation": "square", "themes": ["lotus"], "align": "leading", "scrim": "light", "focus": "trailing" },
+    { "id": "blue-mountains", "file": "square/blue-mountains.webp", "orientation": "square", "themes": ["volt"], "align": "leading", "scrim": "medium", "focus": "bottom" },
+    { "id": "purple-mountains", "file": "square/purple-mountains.webp", "orientation": "square", "themes": ["lotus"], "align": "leading", "scrim": "light", "focus": "center" },
+    { "id": "misty-forest", "file": "square/misty-forest.webp", "orientation": "square", "themes": ["volt"], "align": "leading", "scrim": "strong", "focus": "center" },
+    { "id": "moonlit-coast", "file": "square/moonlit-coast.webp", "orientation": "square", "themes": ["volt"], "align": "leading", "scrim": "light", "focus": "trailing" },
+    { "id": "sunset-meadow", "file": "square/sunset-meadow.webp", "orientation": "square", "themes": ["lotus"], "align": "leading", "scrim": "strong", "focus": "center" },
+    { "id": "mountain-lake", "file": "landscape/mountain-lake.webp", "orientation": "landscape", "themes": ["volt", "lotus"], "align": "trailing", "scrim": "medium", "focus": "center" },
+    { "id": "waterfall", "file": "landscape/waterfall.webp", "orientation": "landscape", "themes": ["volt"], "align": "trailing", "scrim": "medium", "focus": "leading" },
+    { "id": "desert-dunes", "file": "landscape/desert-dunes.webp", "orientation": "landscape", "themes": ["lotus"], "align": "trailing", "scrim": "medium", "focus": "center" }
+  ]
+}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { Link, router } from 'expo-router';
+import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../ui/LocalizedText';
@@ -8,7 +8,7 @@ import { Page, message } from '../../ui/components';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { fonts, brand } from '../../ui/theme';
 import { dayKey, fromDay } from '../../core/date';
-import { calorieHeadline, meals, sumNutrients, weekStats, type CalorieDisplay, type Meal } from '../../core/nutrition';
+import { calorieHeadline, mealForHour, meals, sumNutrients, weekStats, type CalorieDisplay, type Meal } from '../../core/nutrition';
 import { useReducedMotion } from '../../ui/motion';
 import { clampDay, moveSelectionByWeek, startOfWeek, weekDays, weekNavigation } from '../../core/weekCalendar';
 import { calorieDisplay, customFoods, firstFoodDay, firstNutritionTarget, foodEntries, nutritionDayTotals, nutritionTarget, nutritionTargets, type CustomFood, type FoodEntry, type NutritionTarget } from '../../data/nutrition';
@@ -151,6 +151,18 @@ export default function NutritionScreen() {
   const [editing, setEditing] = useState<FoodEntry | null>(null);
   const [meal, setMeal] = useState<Meal>('breakfast');
   const [expanded, setExpanded] = useState<Partial<Record<Meal, boolean>>>({});
+  // Home-screen widget shortcut (`betterday:///nutrition?add=food`): once the screen has loaded, open
+  // the existing Add food sheet on today for the meal of the current hour, then clear the parameter.
+  const params = useLocalSearchParams<{ add?: string }>();
+  useEffect(() => {
+    if (params.add !== 'food' || !ready) return;
+    setSelected(today);
+    setView('today');
+    setMeal(mealForHour(new Date().getHours()));
+    setEditing(null);
+    setSheet('food');
+    router.setParams({ add: undefined });
+  }, [params.add, ready, today]);
   // Month calendar (current month Free; earlier months and the year with the verified Pro entitlement).
   const subscription = useSubscription();
   const access = useMemo(() => calendarAccess(subscription.isPremium, today, 0), [subscription.isPremium, today]);

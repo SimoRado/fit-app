@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(join(process.cwd(), 'src/ui/HabitVisuals.tsx'), 'utf8');
+const source = readFileSync(join(process.cwd(), 'src/ui/habitGroupColors.ts'), 'utf8'); // groupColors moved here (HabitVisuals re-exports it) so widget snapshots can reuse it.
 
 describe('Lotus habit colour mapping', () => {
   it('uses existing Lotus palette tokens for complete, incomplete, and partial controls', () => {

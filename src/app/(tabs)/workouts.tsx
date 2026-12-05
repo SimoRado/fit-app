@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated from 'react-native-reanimated';
@@ -108,6 +108,19 @@ export default function Workouts() {
   }, [revision, profile?.id, attempt, succeed, fail]);
 
   const loaded = load.status === 'ready';
+  // Workout widget links (navigation only, never a session start). Each id is checked against this
+  // account's loaded data; anything unknown, deleted or foreign simply leaves the Train tab open.
+  //   ?routine=<id>  → that routine's details sheet (the user starts it from Train as usual)
+  //   ?session=<id>  → the account's own running/paused session, resumed as-is
+  //   ?workout=<id>  → a completed workout of this account, read-only view
+  const { routine: linkRoutine, session: linkSession, workout: linkWorkout } = useLocalSearchParams<{ routine?: string; session?: string; workout?: string }>();
+  useEffect(() => {
+    if (!loaded || (!linkRoutine && !linkSession && !linkWorkout)) return;
+    router.setParams({ routine: undefined, session: undefined, workout: undefined });
+    if (linkRoutine) { const found = routines.find(item => item.id === linkRoutine); if (found) setRoutineDetails(found); return; }
+    if (linkSession) { if (openWorkout?.id === linkSession) router.push({ pathname: '/workout-form', params: { session: linkSession } }); return; }
+    if (linkWorkout && training.some(item => item.id === linkWorkout && item.completed)) router.push({ pathname: '/workout-form', params: { id: linkWorkout } });
+  }, [loaded, linkRoutine, linkSession, linkWorkout, routines, openWorkout, training]);
   const stats = workoutStats(training);
   const today = dayKey();
   const locale = language === 'fr' ? 'fr-FR' : language === 'ar' ? 'ar-u-nu-arab' : 'en-US';
@@ -250,6 +263,8 @@ export default function Workouts() {
       <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>{linksOf(routineDetails.id).length} exercises · {setCountOf(routineDetails.id)} sets</Text>
       {linksOf(routineDetails.id).length ? <View style={{ gap: 8 }}>{linksOf(routineDetails.id).map((link, index) => <ExerciseRow key={link.id} index={index} number={index + 1} name={exerciseName.get(link.exercise_id)?.name ?? 'Exercise'} metric={exerciseName.get(link.exercise_id)?.metric} sets={plannedSets(routineDetails.id)[index]}/>)}</View>
         : <EmptyAction text="This routine has no exercises yet. Add some." onPress={() => close(() => router.push({ pathname: '/routine-form', params: { id: routineDetails.id } }))}/>}
+      {/* Same start path as the Today card and the routine menu (the workout form keeps its in-progress guard). */}
+      {linksOf(routineDetails.id).length > 0 && <Button title="Start workout" onPress={() => close(() => startRoutine(routineDetails))}/>}
       <Button title="Edit routine" kind="ghost" onPress={() => close(() => router.push({ pathname: '/routine-form', params: { id: routineDetails.id } }))}/>
     </View>}</BottomSheet>
 

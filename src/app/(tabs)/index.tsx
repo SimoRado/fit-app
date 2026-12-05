@@ -19,7 +19,7 @@ import { fonts, brand } from '../../ui/theme';
 import { gymOverridesPreferenceKey, gymSchedulePreferenceKey, parseGymOverrides, parseGymSchedule, resolveDayPlan, type GymDayOverride, type GymDayPlan } from '../../core/gymSchedule';
 import { dailyProgressPercent } from '../../core/voltGeometry';
 import { foodEntries, nutritionTarget, type FoodEntry, type NutritionTarget } from '../../data/nutrition';
-import { sumNutrients, type Meal, type Nutrients } from '../../core/nutrition';
+import { mealForHour, sumNutrients, type Meal, type Nutrients } from '../../core/nutrition';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { FoodSheet } from '../../ui/NutritionSheets';
 import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
@@ -36,7 +36,6 @@ const TAB_PRELOAD_GAP_MS = 700;
 
 const localeFor = (language: string) => language === 'fr' ? 'fr-FR' : language === 'ar' ? 'ar-u-nu-arab' : 'en-US';
 /** Prototype: next meal follows the clock (breakfast < 11h, lunch < 15h, dinner < 20h, then snacks). */
-const mealForHour = (hour: number): Meal => hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 20 ? 'dinner' : 'snacks';
 const mealTitle: Record<Meal, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snacks: 'Snacks' };
 
 export default function Home() {

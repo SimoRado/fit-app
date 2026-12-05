@@ -82,10 +82,10 @@
           "groupIdentifier": "group.com.bettereveryday.fitness",
           "enableAndroid": false,
           "widgets": [
-            { "name": "CubyfitNutrition", "displayName": "Cubyfit Nutrition", "description": "Today's calories and macros", "ios": { "supportedFamilies": ["systemSmall", "systemMedium"], "initialLayout": "src/widgets/NutritionWidget.tsx" } },
-            { "name": "CubyfitHabits", "displayName": "Cubyfit Habits", "description": "Today's habit progress", "ios": { "supportedFamilies": ["systemSmall", "systemMedium"], "initialLayout": "src/widgets/HabitsWidget.tsx" } },
-            { "name": "CubyfitWorkout", "displayName": "Cubyfit Workout", "description": "Today's training plan", "ios": { "supportedFamilies": ["systemSmall", "systemMedium"], "initialLayout": "src/widgets/WorkoutWidget.tsx" } },
-            { "name": "CubyfitMotivation", "displayName": "Cubyfit Motivation", "description": "A daily motivational card", "ios": { "supportedFamilies": ["systemSmall", "systemMedium"], "initialLayout": "src/widgets/MotivationWidget.tsx" } }
+            { "name": "CubyfitNutrition", "displayName": "Cubyfit Nutrition", "description": "Today's calories and macros", "ios": { "supportedFamilies": ["systemSmall", "systemMedium"], "contentMarginsDisabled": true, "initialLayout": "src/widgets/NutritionWidget.tsx" } },
+            { "name": "CubyfitHabits", "displayName": "Cubyfit Habits", "description": "Today's habit progress", "ios": { "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge", "accessoryCircular", "accessoryRectangular", "accessoryInline"], "contentMarginsDisabled": true, "initialLayout": "src/widgets/HabitsWidget.tsx" } },
+            { "name": "CubyfitWorkout", "displayName": "Cubyfit Workout", "description": "Today's training plan", "ios": { "supportedFamilies": ["systemMedium", "systemLarge", "accessoryCircular", "accessoryRectangular", "accessoryInline"], "contentMarginsDisabled": true, "initialLayout": "src/widgets/WorkoutWidget.tsx" } },
+            { "name": "CubyfitMotivation", "displayName": "Cubyfit Motivation", "description": "A daily motivational card", "ios": { "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge", "accessoryRectangular", "accessoryInline"], "contentMarginsDisabled": true, "initialLayout": "src/widgets/MotivationWidget.tsx" } }
           ]
         }
       ]
