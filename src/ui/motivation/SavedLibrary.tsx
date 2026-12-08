@@ -1,3 +1,4 @@
+import { animationValue } from '../animationValue';
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -90,7 +91,7 @@ export function HeartButton({ saved, onPress, cardKey, size = 52, disabled }: { 
     previous.current = { cardKey, saved };
     if (!reduced && was.cardKey === cardKey && !was.saved && saved) pop.value = withSequence(withTiming(1.24, { duration: 110 }), withSpring(1, { damping: 11, stiffness: 320 }));
   }, [cardKey, saved, reduced, pop]);
-  const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: animationValue(pop, 1) }] }));
   return <MotionPressable pressScale={0.88} accessibilityRole="button" accessibilityLabel={saved ? 'Remove from saved' : 'Save card'} accessibilityState={{ selected: saved, disabled: !!disabled }} disabled={disabled} hitSlop={6} onPress={onPress}
     style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1,
       backgroundColor: saved ? (light ? p.blue : 'rgba(185,138,240,0.18)') : p.c8, borderWidth: light ? 0 : 1, borderColor: saved ? p.blue : p.borderStrong,

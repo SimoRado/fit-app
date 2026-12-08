@@ -53,3 +53,24 @@ CREATE TABLE IF NOT EXISTS sync_outbox (kind TEXT NOT NULL, record_id TEXT NOT N
 CREATE TABLE IF NOT EXISTS sync_versions (kind TEXT NOT NULL, record_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(kind,record_id));
 ${syncTriggers(originalSyncTables)}
 `;
+
+/** Additive migration: only explicitly tagged user deletes while backup is paused become intent. */
+export const syncDeletionIntentMigration = `
+CREATE TABLE IF NOT EXISTS sync_delete_intents(kind TEXT NOT NULL, record_id TEXT NOT NULL, base_revision INTEGER NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(kind,record_id));
+CREATE TABLE IF NOT EXISTS sync_operation_context(id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL CHECK(mode IN ('maintenance','user_delete')));
+INSERT OR IGNORE INTO sync_operation_context VALUES (1,'maintenance');
+${syncTables.map(table => {
+  const condition = 'whenOld' in table ? table.whenOld : '1';
+  const key = table.oldKey;
+  return `CREATE TRIGGER IF NOT EXISTS paused_delete_intent_${table.name} AFTER DELETE ON ${table.name}
+    WHEN (SELECT choice FROM sync_control WHERE id=1)='local'
+      AND (SELECT mode FROM sync_operation_context WHERE id=1)='user_delete'
+      AND (${condition})
+      AND EXISTS(SELECT 1 FROM sync_versions WHERE kind='${table.name}' AND record_id=${key})
+    BEGIN
+      INSERT OR IGNORE INTO sync_delete_intents(kind,record_id,base_revision,operation_id,created_at)
+      SELECT '${table.name}',${key},revision,lower(hex(randomblob(16))),CAST(strftime('%s','now') AS INTEGER)*1000
+      FROM sync_versions WHERE kind='${table.name}' AND record_id=${key};
+    END;`;
+}).join('\n')}
+`;

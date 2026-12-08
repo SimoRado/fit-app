@@ -4,6 +4,8 @@
  * file never invents an amount.
  */
 import type { PurchasesPackage } from 'react-native-purchases';
+import { getActiveLanguage } from '../core/i18n';
+import type { Language } from '../core/types';
 
 export type PlanKind = 'annual' | 'monthly';
 export type StorePlatform = 'android' | 'ios';
@@ -125,11 +127,14 @@ export function disclosure(plan: Plan, platform: StorePlatform) {
 }
 
 /** Friendly purchase/restore failure text by RevenueCat error code. */
-export function purchaseErrorMessage(error: unknown): string {
+export function purchaseErrorMessage(error: unknown, language: Language = getActiveLanguage()): string {
   const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : '';
-  if (code === '10' || code === '35') return 'No connection to the store. Check your internet and try again.';
-  if (code === '20') return 'Your payment is pending. Pro unlocks as soon as the store confirms it.';
-  if (code === '6') return 'This subscription is already owned. Tap Restore purchases.';
-  if (code === '7') return 'This purchase belongs to another Cubyfit account. Sign in with that account or contact support.';
-  return error instanceof Error && error.message ? error.message : 'The store could not complete this request. Please try again.';
+  // Numeric values are the installed SDK's PURCHASES_ERROR_CODE values.
+  const kind = ['10', '32', '35'].includes(code) ? 'network' : code === '20' ? 'pending' : code === '6' ? 'owned' : ['7', '13', '40'].includes(code) ? 'account' : code === '1' ? 'cancelled' : ['2', '3', '5'].includes(code) ? 'store' : code === '37' || code === 'verification-failed' ? 'verification' : 'generic';
+  const messages = {
+    en: { network: 'No connection to the store. Check your internet and try again.', pending: 'Your payment is pending. Pro unlocks as soon as the store confirms it.', owned: 'This subscription is already owned. Tap Restore purchases.', account: 'This purchase belongs to another Cubyfit account. Sign in with that account or contact support.', cancelled: 'Purchase cancelled.', store: 'The store is unavailable. Please try again later.', verification: 'We could not verify your Pro access. Please retry Restore purchases.', generic: 'The store could not complete this request. Please try again.' },
+    fr: { network: 'Connexion à la boutique impossible. Vérifiez votre connexion et réessayez.', pending: 'Votre paiement est en attente. Pro sera activé après confirmation de la boutique.', owned: 'Cet abonnement est déjà acheté. Touchez Restaurer les achats.', account: 'Cet achat appartient à un autre compte Cubyfit. Connectez-vous à ce compte ou contactez le support.', cancelled: 'Achat annulé.', store: 'La boutique est indisponible. Réessayez plus tard.', verification: 'Votre accès Pro n’a pas pu être vérifié. Réessayez de restaurer les achats.', generic: 'La boutique n’a pas pu terminer cette demande. Réessayez.' },
+    ar: { network: 'تعذر الاتصال بالمتجر. تحقق من الإنترنت وأعد المحاولة.', pending: 'دفعتك قيد الانتظار. سيُفعّل Pro بعد تأكيد المتجر.', owned: 'هذا الاشتراك مملوك بالفعل. اضغط استعادة المشتريات.', account: 'ترتبط هذه العملية بحساب Cubyfit آخر. سجّل الدخول بذلك الحساب أو تواصل مع الدعم.', cancelled: 'أُلغيت عملية الشراء.', store: 'المتجر غير متاح. حاول لاحقًا.', verification: 'تعذر التحقق من وصولك إلى Pro. أعد محاولة استعادة المشتريات.', generic: 'تعذر على المتجر إكمال الطلب. حاول مرة أخرى.' },
+  } as const;
+  return messages[language][kind];
 }

@@ -1,4 +1,4 @@
-import { habitHistorySyncTables, habitProgressSyncTables, nutritionSyncTables, syncMigration, syncTriggers } from './syncSchema';
+import { habitHistorySyncTables, habitProgressSyncTables, nutritionSyncTables, syncDeletionIntentMigration, syncMigration, syncTriggers } from './syncSchema';
 
 export const migrations = [
   `CREATE TABLE IF NOT EXISTS profile (id TEXT PRIMARY KEY, name TEXT NOT NULL, birth_date TEXT NOT NULL, height_cm REAL NOT NULL, start_weight REAL NOT NULL, target_weight REAL, experience TEXT NOT NULL, fitness_goal TEXT NOT NULL, growth_goals TEXT NOT NULL, language TEXT NOT NULL, completed_at TEXT NOT NULL);
@@ -66,7 +66,29 @@ export const migrations = [
      eligible INTEGER NOT NULL CHECK(eligible>=0), completed INTEGER NOT NULL CHECK(completed>=0 AND completed<=eligible),
      percent REAL NOT NULL CHECK(percent>=0 AND percent<=100), items TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(owner_id,day));
    ${syncTriggers(habitHistorySyncTables)}`,
+  `CREATE TABLE IF NOT EXISTS sync_conflicts (kind TEXT NOT NULL, record_id TEXT NOT NULL, payload TEXT, revision INTEGER NOT NULL, deleted INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(kind,record_id));`,
+  syncDeletionIntentMigration,
 ] as const;
+
+/**
+ * Every table holding this account's personal records or sync bookkeeping, children before
+ * parents. "Delete this account's local data" removes all of them explicitly: the serialized
+ * writer connection runs with foreign keys OFF, so ON DELETE CASCADE never fires there.
+ * Custom exercises are deleted separately (the built-in seeds stay).
+ * Kept on purpose: exercise catalog tables, built-in exercises, `sync_control` and transaction context.
+ * tests/local-data-clear.test.ts fails if a new table is added to neither list.
+ */
+export const accountDataTables = [
+  'habit_progress', 'habit_completions', 'habit_days', 'habits',
+  'mission_completions', 'missions',
+  'workout_sets', 'workout_exercises', 'workouts',
+  'routine_exercises', 'routines',
+  'weights', 'measurements', 'rest_days', 'favorites',
+  'food_entries', 'custom_foods', 'nutrition_targets', 'nutrition_preferences',
+  'notification_schedules', 'preferences', 'profile',
+  'sync_outbox', 'sync_versions', 'sync_failures', 'sync_conflicts', 'sync_meta', 'sync_delete_intents',
+] as const;
+export const retainedLocalTables = ['exercises', 'exercise_catalog', 'exercise_catalog_imports', 'exercise_catalog_sources', 'sync_control', 'sync_operation_context'] as const;
 
 export const exerciseSeeds: readonly [string, string][] = [
   ['bench', 'Bench Press'], ['squat', 'Squat'], ['deadlift', 'Deadlift'],

@@ -15,6 +15,14 @@ const resolveRequest = metroConfig.resolver.resolveRequest as unknown as (
 ) => unknown;
 
 describe('Sentry Metro feedback exclusions', () => {
+  it('routes only the obsolete Sentry Router import to the public-hook adapter', () => {
+    const context = {
+      originModulePath: 'C:\\Fit\\node_modules\\@sentry\\react-native\\dist\\js\\tracing\\expoRouterStore.js',
+      resolveRequest: (_context: unknown, name: string) => ({ type: 'sourceFile', filePath: name }),
+    };
+    expect(resolveRequest(context, 'expo-router/build/global-state/router-store', 'ios')).toMatchObject({ type: 'sourceFile', filePath: expect.stringMatching(/sentryRouterCompat\.ts$/) });
+    expect(resolveRequest({ ...context, originModulePath: 'C:\\Fit\\src\\app\\_layout.tsx' }, 'expo-router', 'ios')).toEqual({ type: 'sourceFile', filePath: 'expo-router' });
+  });
   it('stubs browser feedback wrappers when Metro supplies Windows paths', () => {
     const context = {
       originModulePath: 'C:\\Fit\\node_modules\\@sentry\\browser\\build\\npm\\esm\\prod\\index.js',

@@ -1,11 +1,13 @@
 import * as SQLite from 'expo-sqlite';
-import { db, ensureExerciseCatalog, getLocalAccount } from './db';
+import { db, ensureExerciseCatalog, getLocalAccount, getLocalDataEpoch } from './db';
 import { heldSyncKinds, syncTables } from './syncSchema';
+import { materializePausedDeletionIntents } from './syncDeletionIntent';
 import { reconcileHistory } from './habitHistory';
 import { dayKey } from '../core/date';
 import { orderOutbox, upsertOrder, type CloudRow, type OutboxRow, type SyncKind } from './syncOrder';
 import { cloudUpsertSql } from './syncSql';
 import type { FailureCategory } from '../services/syncFailures';
+import type { SyncCursor } from '../services/syncEngine';
 import { historySnapshotWins, syncRecordFields } from '../../convex/syncContract';
 
 export type SyncChoice = 'ask' | 'local' | 'enabled';
@@ -25,7 +27,7 @@ export async function localSyncStatus() {
   const [choice, pending, conflicts, failureCount, failures, lastCheck] = await Promise.all([
     syncChoice(),
     d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM sync_outbox WHERE conflict=0${held('kind')}`),
-    d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM sync_outbox WHERE conflict=1${held('kind')}`),
+    d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM (SELECT kind,record_id FROM sync_outbox WHERE conflict=1${held('kind')} UNION SELECT kind,record_id FROM sync_conflicts)`),
     d.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM sync_outbox o JOIN sync_failures f ON f.kind=o.kind AND f.record_id=o.record_id AND f.operation_id=o.operation_id'),
     d.getAllAsync<{ kind: string; action: string; operation_id: string; category: string; detail: string; next_retry_at: number }>(`SELECT o.kind,o.action,o.operation_id,f.category,f.detail,f.next_retry_at FROM sync_outbox o JOIN sync_failures f ON f.kind=o.kind AND f.record_id=o.record_id AND f.operation_id=o.operation_id ORDER BY f.next_retry_at LIMIT 5`),
     d.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='last_cloud_check'"),
@@ -42,6 +44,7 @@ export async function chooseSync(choice: 'local' | 'enabled') {
         const condition = 'whenNew' in table ? `WHERE ${table.whenNew.replaceAll('NEW.', '')}` : '';
         await tx.execAsync(`INSERT OR IGNORE INTO sync_outbox(kind,record_id,action,operation_id) SELECT '${table.name}',${key},'upsert',lower(hex(randomblob(16))) FROM ${table.name} ${condition};`);
       }
+      await materializePausedDeletionIntents(tx);
     }
     await tx.runAsync('UPDATE sync_control SET choice=? WHERE id=1', choice);
   });
@@ -80,35 +83,75 @@ export async function localRevision(kind: SyncKind, id: string) {
   return row?.revision ?? 0;
 }
 
-export async function acknowledge(op: OutboxRow, revision: number) {
+export async function syncCursor(): Promise<SyncCursor | null> {
+  const row = await (await db()).getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='sync_cursor'");
+  if (!row) return null;
+  try {
+    const cursor = JSON.parse(row.value) as SyncCursor;
+    if (cursor?.version !== 2) return null;
+    if (cursor.phase === 'snapshot' && Number.isSafeInteger(cursor.watermark) && cursor.watermark >= 0 && (cursor.cursor === null || typeof cursor.cursor === 'string')) return cursor;
+    if (cursor.phase === 'changes' && Number.isSafeInteger(cursor.sequence) && cursor.sequence >= 0 && (cursor.watermark === null || (Number.isSafeInteger(cursor.watermark) && cursor.watermark >= cursor.sequence))) return cursor;
+    return null;
+  } catch { return null; }
+}
+
+export async function acknowledge(op: OutboxRow, revision: number, expectedAccount = getLocalAccount(), assertCurrent: () => void = () => {}) {
+  const epoch = getLocalDataEpoch();
+  const verify = () => { assertCurrent(); if (!expectedAccount || getLocalAccount() !== expectedAccount || epoch !== getLocalDataEpoch()) throw Error('Account changed during synchronization'); };
+  verify();
   const d = await db();
+  verify();
   await d.withExclusiveTransactionAsync(async tx => {
+    verify();
+    const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
+    if (control?.choice !== 'enabled') return;
     await tx.runAsync('INSERT INTO sync_versions(kind,record_id,revision) VALUES (?,?,?) ON CONFLICT(kind,record_id) DO UPDATE SET revision=max(revision,excluded.revision)', op.kind, op.record_id, revision);
     await tx.runAsync('DELETE FROM sync_outbox WHERE kind=? AND record_id=? AND operation_id=?', op.kind, op.record_id, op.operation_id);
+    verify();
   });
 }
 
-export async function markConflict(op: OutboxRow) {
+export async function markConflict(op: OutboxRow, expectedAccount = getLocalAccount(), assertCurrent: () => void = () => {}) {
+  const epoch = getLocalDataEpoch();
+  const verify = () => { assertCurrent(); if (!expectedAccount || getLocalAccount() !== expectedAccount || epoch !== getLocalDataEpoch()) throw Error('Account changed during synchronization'); };
+  verify();
+  const d = await db();
+  verify();
   if (op.kind === 'habit_days') {
     // The server kept a snapshot that wins the shared rule (final beats open, then newest).
     // Drop the local upload and reset the version so this cycle's download applies the cloud copy.
-    const d = await db();
     await d.withExclusiveTransactionAsync(async tx => {
+      verify();
+      const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
+      if (control?.choice !== 'enabled') return;
       await tx.runAsync('DELETE FROM sync_outbox WHERE kind=? AND record_id=? AND operation_id=?', op.kind, op.record_id, op.operation_id);
       await tx.runAsync('INSERT INTO sync_versions(kind,record_id,revision) VALUES (?,?,0) ON CONFLICT(kind,record_id) DO UPDATE SET revision=0', op.kind, op.record_id);
+      verify();
     });
     return;
   }
-  await (await db()).runAsync('UPDATE sync_outbox SET conflict=1 WHERE kind=? AND record_id=? AND operation_id=?', op.kind, op.record_id, op.operation_id);
+  await d.withExclusiveTransactionAsync(async tx => {
+    verify();
+    await tx.runAsync('UPDATE sync_outbox SET conflict=1 WHERE kind=? AND record_id=? AND operation_id=?', op.kind, op.record_id, op.operation_id);
+    verify();
+  });
 }
 
-export async function markFailure(op: OutboxRow, category: FailureCategory, detail: string, attempts: number, retryAt: number) {
+export async function markFailure(op: OutboxRow, category: FailureCategory, detail: string, attempts: number, retryAt: number, expectedAccount = getLocalAccount(), assertCurrent: () => void = () => {}) {
+  const epoch = getLocalDataEpoch();
+  const verify = () => { assertCurrent(); if (!expectedAccount || getLocalAccount() !== expectedAccount || epoch !== getLocalDataEpoch()) throw Error('Account changed during synchronization'); };
+  verify();
   const d = await db();
-  await d.runAsync(`INSERT INTO sync_failures(kind,record_id,operation_id,category,detail,attempts,next_retry_at)
-    SELECT kind,record_id,operation_id,?,?,?,? FROM sync_outbox WHERE kind=? AND record_id=? AND operation_id=?
-    ON CONFLICT(kind,record_id,operation_id) DO UPDATE SET category=excluded.category,detail=excluded.detail,attempts=excluded.attempts,next_retry_at=excluded.next_retry_at`,
-    category, detail, attempts, retryAt, op.kind, op.record_id, op.operation_id);
-  if (!op.failure_category) console.warn(`[sync] ${op.kind} ${op.action} ${op.operation_id.slice(0, 8)}: ${category}; retry=${retryAt > 0}; blocked=${category === 'validation' || category === 'auth'}`);
+  verify();
+  await d.withExclusiveTransactionAsync(async tx => {
+    verify();
+    await tx.runAsync(`INSERT INTO sync_failures(kind,record_id,operation_id,category,detail,attempts,next_retry_at)
+      SELECT kind,record_id,operation_id,?,?,?,? FROM sync_outbox WHERE kind=? AND record_id=? AND operation_id=?
+      ON CONFLICT(kind,record_id,operation_id) DO UPDATE SET category=excluded.category,detail=excluded.detail,attempts=excluded.attempts,next_retry_at=excluded.next_retry_at`,
+      category, detail, attempts, retryAt, op.kind, op.record_id, op.operation_id);
+    verify();
+  });
+  if (__DEV__ && !op.failure_category) console.warn(`[sync] ${op.kind} ${op.action} ${op.operation_id.slice(0, 8)}: ${category}; retry=${retryAt > 0}; blocked=${category === 'validation' || category === 'auth'}`);
 }
 
 export async function retrySyncFailures() {
@@ -117,10 +160,16 @@ export async function retrySyncFailures() {
 }
 
 export async function recordSyncSuccess(account: string) {
+  const epoch = getLocalDataEpoch();
   if (getLocalAccount() !== account) throw Error('Account changed during synchronization');
   const d = await db();
   if (getLocalAccount() !== account) throw Error('Account changed during synchronization');
-  await d.runAsync("INSERT INTO sync_meta(key,value) VALUES ('last_cloud_check',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Date().toISOString());
+  await d.withExclusiveTransactionAsync(async tx => {
+    if (epoch !== getLocalDataEpoch() || getLocalAccount() !== account) return;
+    const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
+    if (control?.choice !== 'enabled') return;
+    await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('last_cloud_check',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Date().toISOString());
+  });
 }
 
 function cloudOrder(a: CloudRow, b: CloudRow) {
@@ -128,19 +177,24 @@ function cloudOrder(a: CloudRow, b: CloudRow) {
   return (a.deleted ? 1 : 0) - (b.deleted ? 1 : 0) || (a.deleted ? -1 : 1) * (index(a) - index(b));
 }
 
-export async function applyCloud(rows: CloudRow[], account: string) {
+export async function applyCloud(rows: CloudRow[], account: string, cursor?: SyncCursor, assertCurrent: () => void = () => {}) {
+  assertCurrent();
   if (getLocalAccount() !== account) throw Error('Account changed during restore');
   // Cloud rows can reference catalog exercises; make sure they exist before applying.
   await ensureExerciseCatalog();
+  assertCurrent();
   const d = await db();
   let applied = 0, conflicts = 0;
   await d.withExclusiveTransactionAsync(async tx => {
+    assertCurrent();
     const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
     if (control?.choice !== 'enabled' || getLocalAccount() !== account) throw Error('Cloud sync is not enabled for this account');
     // Freeze finished History days with the habit definitions that were in force locally before
     // cloud changes (for example a habit edited on another device) are applied.
     await reconcileHistory(tx, dayKey());
     await tx.runAsync("UPDATE sync_control SET choice='applying' WHERE id=1");
+    const retainConflict = async (kind: SyncKind, cloud: CloudRow) => tx.runAsync(`INSERT INTO sync_conflicts(kind,record_id,payload,revision,deleted,updated_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(kind,record_id) DO UPDATE SET payload=excluded.payload,revision=excluded.revision,deleted=excluded.deleted,updated_at=excluded.updated_at`, kind, cloud.clientId, cloud.payload, cloud.revision, Number(cloud.deleted), Date.now());
     for (const cloud of [...rows].sort(cloudOrder)) {
       if (!(cloud.kind in descriptors) || !Number.isSafeInteger(cloud.revision) || cloud.revision < 0) throw Error('Invalid cloud record');
       const kind = cloud.kind as SyncKind;
@@ -166,11 +220,11 @@ export async function applyCloud(rows: CloudRow[], account: string) {
           continue;
         }
       }
-      if (pending) { conflicts++; continue; }
-      if (cloud.deleted && await tx.getFirstAsync('SELECT 1 FROM sync_outbox LIMIT 1')) { conflicts++; continue; }
+      if (pending) { await retainConflict(kind, cloud); conflicts++; continue; }
+      if (cloud.deleted && await tx.getFirstAsync('SELECT 1 FROM sync_outbox LIMIT 1')) { await retainConflict(kind, cloud); conflicts++; continue; }
       const { sql, args } = keyWhere(kind, cloud.clientId);
       const existing = await tx.getFirstAsync(`SELECT 1 FROM ${kind} WHERE ${sql}`, ...args);
-      if (existing && !version) { conflicts++; continue; }
+      if (existing && !version) { await retainConflict(kind, cloud); conflicts++; continue; }
       if (cloud.deleted) await tx.runAsync(`DELETE FROM ${kind} WHERE ${sql}`, ...args);
       else {
         if (!cloud.payload) throw Error('Missing cloud payload');
@@ -185,8 +239,10 @@ export async function applyCloud(rows: CloudRow[], account: string) {
       await tx.runAsync('INSERT INTO sync_versions(kind,record_id,revision) VALUES (?,?,?) ON CONFLICT(kind,record_id) DO UPDATE SET revision=excluded.revision', kind, cloud.clientId, cloud.revision);
       applied++;
     }
+    assertCurrent();
     if (getLocalAccount() !== account) throw Error('Account changed during restore');
     await tx.runAsync("UPDATE sync_control SET choice='enabled' WHERE id=1");
+    if (cursor) await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('sync_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", JSON.stringify(cursor));
     // Restored habits and history are in place: fill days since the last restored snapshot, refresh today.
     await reconcileHistory(tx, dayKey());
   });
@@ -199,10 +255,18 @@ export async function localRecordCount() {
   return counts.reduce((total, row) => total + (row?.n ?? 0), 0);
 }
 
-export async function ensureNoPendingBeforeLocalDelete() {
-  const status = await localSyncStatus();
-  if (status.pending || status.conflicts) throw Error('Resolve or back up pending changes before deleting local data.');
-  await chooseSync('local');
+export async function ensureNoPendingBeforeLocalDelete(expectedAccount = getLocalAccount()) {
+  const assertAccount = () => { if (!expectedAccount || getLocalAccount() !== expectedAccount) throw Error('Account changed before local reset'); };
+  assertAccount();
+  const d = await db();
+  await d.withExclusiveTransactionAsync(async tx => {
+    assertAccount();
+    // Check all kinds, including uploads held for a future backend version, and pause in the
+    // same transaction so a concurrent writer cannot slip an operation between these steps.
+    if (await tx.getFirstAsync('SELECT 1 FROM sync_outbox LIMIT 1')) throw Error('Resolve or back up pending changes before deleting local data.');
+    await tx.runAsync("UPDATE sync_control SET choice='local' WHERE id=1");
+    assertAccount();
+  });
 }
 
 export async function adoptGuestData() {

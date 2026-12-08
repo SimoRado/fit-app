@@ -52,18 +52,21 @@ module.exports = ({ config }) => {
   // an internally distributed test build. Keep its native App ID and JS unit
   // on Google's test inventory without treating it as a dev backend build.
   const internalAdMobTestBuild = internalBuild || process.env.CUBYFIT_ADMOB_INTERNAL_TEST_BUILD === 'true';
-  const productionBuild = buildChannel === 'production';
+  const productionProfile = ['production', 'testflight', 'production-smoke'].includes(process.env.EAS_BUILD_PROFILE);
+  const productionBuild = buildChannel === 'production'
+    || (process.env.EAS_BUILD === 'true' && productionProfile);
   // EAS exposes the build platform on the worker. The optional local switch
   // makes it possible to preflight the iOS production guard without starting
   // a cloud build. Android releases remain independent of iOS AdMob setup.
-  const validatingIos = process.env.EAS_BUILD_PLATFORM === 'ios' || process.env.CUBYFIT_VALIDATE_IOS_CONFIG === 'true';
+  const validatingIos = process.env.EAS_BUILD_PLATFORM === 'ios'
+    || (!process.env.EAS_BUILD_PLATFORM && process.env.CUBYFIT_VALIDATE_IOS_CONFIG === 'true');
   // The EAS CLI resolves this dynamic config locally to discover the project
   // before it can load the selected EAS environment. The actual Expo Build
   // worker exposes EAS_BUILD=true and has the production environment loaded.
   // Keep the fail-closed check on that worker; CUBYFIT_VALIDATE_PRODUCTION_CONFIG
   // enables the same check for an intentional local preflight.
-  const validateProductionConfig = productionBuild
-    && (process.env.EAS_BUILD === 'true' || process.env.CUBYFIT_VALIDATE_PRODUCTION_CONFIG === 'true');
+  const validateProductionConfig = (productionBuild && process.env.EAS_BUILD === 'true')
+    || process.env.CUBYFIT_VALIDATE_PRODUCTION_CONFIG === 'true';
   const convexUrl = process.env.EXPO_PUBLIC_CONVEX_URL?.trim().replace(/\/+$/, '');
   const clerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? '';
   const appleIosNativeEnabled = process.env.EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED === 'true';
@@ -71,6 +74,20 @@ module.exports = ({ config }) => {
   if (validateProductionConfig) {
     if (convexUrl !== 'https://different-cat-438.convex.cloud') throw new Error('Production builds require EXPO_PUBLIC_CONVEX_URL to target different-cat-438.');
     if (!clerkPublishableKey.startsWith('pk_live_')) throw new Error('Production builds require the matching Clerk production publishable key.');
+    // These EXPO_PUBLIC_ values are statically referenced by the subscription module.
+    // Reject development credentials even when release runtime selection would ignore them.
+    if (process.env.EXPO_PUBLIC_REVENUECAT_TEST_KEY?.trim() || process.env.EXPO_PUBLIC_REVENUECAT_IOS_DEVELOPMENT_API_KEY?.trim()) {
+      throw new Error('Production builds must not include RevenueCat Test Store or development API keys. Remove EXPO_PUBLIC_REVENUECAT_TEST_KEY and EXPO_PUBLIC_REVENUECAT_IOS_DEVELOPMENT_API_KEY from the production environment.');
+    }
+    const revenueCatIosKey = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY?.trim();
+    const revenueCatAndroidKey = process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY?.trim();
+    // EAS's worker platform is authoritative. A platformless local preflight validates both.
+    const requireIosKey = validatingIos || !process.env.EAS_BUILD_PLATFORM;
+    const requireAndroidKey = !validatingIos;
+    if (requireIosKey && !revenueCatIosKey) throw new Error('Production iOS builds require EXPO_PUBLIC_REVENUECAT_IOS_API_KEY.');
+    if (requireAndroidKey && !revenueCatAndroidKey) throw new Error('Production Android builds require EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY.');
+    if (revenueCatIosKey && !revenueCatIosKey.startsWith('appl_')) throw new Error('Production builds require an App Store RevenueCat public key (appl_) in EXPO_PUBLIC_REVENUECAT_IOS_API_KEY.');
+    if (revenueCatAndroidKey && !revenueCatAndroidKey.startsWith('goog_')) throw new Error('Production builds require a Google Play RevenueCat public key (goog_) in EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY.');
   }
   if (internalBuild) {
     if (convexUrl !== 'https://greedy-scorpion-117.convex.cloud') throw new Error('Internal Cubyfit builds must target the development Convex deployment.');

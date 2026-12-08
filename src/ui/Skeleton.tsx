@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 import React, { useEffect } from 'react';
 import { View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
@@ -38,7 +39,7 @@ export function SkeletonScreen({ label, children, style }: { label?: string; chi
     ), -1));
     return () => { cancelAnimation(opacity); };
   }, [opacity, reduced]);
-  const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const pulse = useAnimatedStyle(() => ({ opacity: animationValue(opacity, 1) }));
   const a11y = label
     ? { accessible: true, accessibilityRole: 'progressbar' as const, accessibilityLabel: localize(label, language), accessibilityState: { busy: true } }
     : { accessible: false, importantForAccessibility: 'no-hide-descendants' as const, accessibilityElementsHidden: true };

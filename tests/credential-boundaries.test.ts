@@ -22,8 +22,11 @@ describe('credential boundaries', () => {
       'CLERK_SECRET_KEY', 'CLERK_JWT_KEY', 'REVENUECAT_SECRET_KEY', 'SENTRY_AUTH_TOKEN',
     ]));
     expect(envNames(serverSource)).toEqual(expect.arrayContaining([
-      'CLERK_SECRET_KEY', 'CLERK_JWT_KEY', 'REVENUECAT_SECRET_KEY',
+      'CLERK_SECRET_KEY', 'CLERK_JWT_KEY',
     ]));
+    // Deletion credentials are now looked up through a server-only allowlist.
+    expect(serverSource).toContain("'REVENUECAT_SECRET_KEY'");
+    expect(serverSource).toContain('revenueCatDeletionConfig(process.env)');
   });
 
   it('does not designate server-only credential names as Expo public configuration', () => {

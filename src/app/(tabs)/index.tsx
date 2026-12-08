@@ -28,6 +28,7 @@ import { DayPills, HeroNumber, IconBox, SquareRings, VCard, VChip, cardShadow, u
 import { LotusFlower, candyStyle } from '../../ui/LotusArt';
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonCircle, SkeletonScreen, SkeletonText } from '../../ui/Skeleton';
 import type { OpenWorkout } from '../../data/db';
+import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
 
 /** Background tab preloading after Home's first content (see Home). */
 const TAB_PRELOAD_ORDER = ['/(tabs)/workouts', '/(tabs)/nutrition', '/(tabs)/habits', '/(tabs)/progress'] as const;
@@ -160,7 +161,7 @@ export default function Home() {
   const handleWorkoutPress = () => {
     if (openWorkout) router.push({ pathname: '/workout-form', params: { session: openWorkout.id } });
     else if (selectedWorkout) router.push({ pathname: '/workout-form', params: { id: selectedWorkout.id } });
-    else if (routine) router.push({ pathname: '/workout-form', params: { routine: routine.id } });
+    else if (routine && profile) router.push({ pathname: '/workout-form', params: { routine: routine.id, launch: issueWorkoutLaunchIntent(profile.id, routine.id) } });
     else router.push('/(tabs)/workouts');
   };
   const advanceHabit = async (habit: Habit, current: HabitProgress | undefined) => {

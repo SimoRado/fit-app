@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, Text, View } from 'react-native';
 import { ClerkProvider, useAuth } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
@@ -10,7 +10,7 @@ import Constants from 'expo-constants';
 import * as Sentry from '@sentry/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../state/app';
-import { removeLocalAccountData, setLocalAccount } from '../data/db';
+import { getLocalAccount, removeLocalAccountData, setLocalAccount } from '../data/db';
 import { setActiveLanguage } from '../core/i18n';
 import { AppFonts } from '../ui/fonts';
 import { MotionProvider, useFormScreenAnimation, useStackAnimation } from '../ui/motion';
@@ -23,7 +23,8 @@ import { useVoltTheme, VoltThemeProvider } from '../ui/VoltThemeProvider';
 import { authDiagnostic } from '../core/runtime';
 import { clerkGateState } from '../core/googleSession';
 import { api } from '../../convex/_generated/api';
-import { pendingDeletions, forgetDeletion, rememberDeletion } from '../data/pendingDeletion';
+import { pendingDeletions, forgetDeletion, replaceDeletion } from '../data/pendingDeletion';
+import { cleanCompletedDeletion, type DeletionCleanupStep } from '../data/deletionCleanup';
 import { accountDeletionView, blockAccountForDeletion, unblockAccountAfterRejectedDeletion, useAccountDeletionBlocked } from '../data/deletionLifecycle';
 import { DeletionProgress } from '../ui/DeletionProgress';
 import { clearMonitoringUser, reportFailure } from '../core/monitoring';
@@ -32,7 +33,8 @@ import { allowsClerkPublishableKey, usesExpectedConvexDeployment, validateCubyfi
 import { dayKey } from '../core/date';
 import { TERMS_VERSION } from '../../shared/legalVersions';
 import { WidgetBridge } from '../widgets/WidgetBridge';
-import { invalidateWidgetAccount } from '../widgets/publisher';
+import { invalidateWidgetAccount, retryFailedWidgetCleanup } from '../widgets/publisher';
+import { MonitoringRouterBridge } from '../ui/MonitoringRouterBridge';
 
 function RenderError({ retry }: { error: Error; retry: () => Promise<void> }) {
   const { palette } = useVoltTheme();
@@ -81,7 +83,7 @@ function configurationError(): Error | null {
   }
 }
 const configError = configurationError();
-if (configError) Sentry.captureException(configError, { tags: { area: 'configuration' } });
+if (configError) reportFailure('configuration', configError);
 const convex = configError ? null : new ConvexReactClient(convexUrl!, { unsavedChangesWarning: false });
 // The Clerk identity is deleted before the device can observe completion.
 // This client sends no Clerk token and calls only the minimal completion query.
@@ -152,14 +154,17 @@ function AuthStack() {
 
 function Navigator() {
   const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const authState = useRef({ userId, isSignedIn });
+  useEffect(() => { authState.current = { userId, isSignedIn }; }, [userId, isSignedIn]);
   const { isAuthenticated } = useConvexAuth();
   const blocked = useAccountDeletionBlocked(userId);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof pendingDeletions>> | null>(null);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [pendingDismissed, setPendingDismissed] = useState(false);
   const cleanupBusy = useRef(false);
   const currentDeletion = useQuery(api.accountDeletion.current, isLoaded && isSignedIn && isAuthenticated && userId && pending !== null && !blocked ? {} : 'skip');
   useEffect(() => {
-    if (blocked && userId) { void invalidateWidgetAccount(userId); void clearAccountReminders().catch(cause => reportFailure('deletion-reminders', cause)); }
+    if (blocked && userId) { void invalidateWidgetAccount(userId).catch(cause => reportFailure('deletion-widget', cause)); void clearAccountReminders().catch(cause => reportFailure('deletion-reminders', cause)); }
   }, [blocked, userId]);
   useEffect(() => {
     void pendingDeletions().then(setPending).catch(() => { setCleanupError('Could not read the saved deletion receipt. Restart the app and try again.'); setPending([]); });
@@ -167,7 +172,7 @@ function Navigator() {
   useEffect(() => {
     if (!userId || !currentDeletion?.receipt) return;
     blockAccountForDeletion(userId);
-    void rememberDeletion({ userId, receipt: currentDeletion.receipt }).then(() => pendingDeletions()).then(setPending).catch(() => setCleanupError('Could not save the deletion receipt on this device.'));
+    void replaceDeletion({ userId, receipt: currentDeletion.receipt, createdAt: Date.now() }).then(() => pendingDeletions()).then(setPending).catch(() => setCleanupError('Could not save the deletion receipt on this device.'));
   }, [userId, currentDeletion?.receipt]);
   useEffect(() => {
     if (pending === null) return;
@@ -175,7 +180,7 @@ function Navigator() {
     const reconcile = async () => {
       if (cleanupBusy.current) return;
       cleanupBusy.current = true;
-      let step: 'receipt' | 'completion' | 'reminders' | 'sqlite' | 'signout' | 'securestore' = 'receipt';
+      let step: 'receipt' | 'completion' | DeletionCleanupStep = 'receipt';
       try {
         const saved = await pendingDeletions();
         for (const pending of saved) {
@@ -183,17 +188,21 @@ function Navigator() {
           step = 'completion';
           const state = await deletionCompletionClient!.query(api.accountDeletion.completionStatus, { receipt: pending.receipt });
           if (!active) return;
-          if (!state?.completed) continue;
-          step = 'reminders';
-          if (userId === pending.userId) await invalidateWidgetAccount(userId);
-          if (userId === pending.userId) await clearAccountReminders();
-          step = 'sqlite';
-          await removeLocalAccountData(pending.userId);
-          step = 'signout';
-          if (userId === pending.userId && isSignedIn) await signOut();
-          step = 'securestore';
-          await forgetDeletion(pending.userId);
-          if (userId !== pending.userId) unblockAccountAfterRejectedDeletion(pending.userId);
+          // Unknown is never success. Keep the local database and receipt until the server proves completion.
+          if (state.status !== 'completed') continue;
+          await cleanCompletedDeletion(pending.userId, {
+            isActive: () => active,
+            currentUser: () => authState.current.userId,
+            isSignedIn: () => Boolean(authState.current.isSignedIn),
+            invalidateWidget: async account => { step = 'reminders'; await invalidateWidgetAccount(account); },
+            clearReminders: async account => { if (getLocalAccount() === account) await clearAccountReminders(undefined, account); },
+            removeDatabase: async account => { step = 'sqlite'; await removeLocalAccountData(account); },
+            signOut: async () => { step = 'signout'; await signOut(); },
+            forgetReceipt: async account => { step = 'securestore'; await forgetDeletion(account); },
+            onStep: next => { step = next; },
+          });
+          if (!active) return;
+          if (authState.current.userId !== pending.userId) unblockAccountAfterRejectedDeletion(pending.userId);
           setPending(await pendingDeletions());
           setCleanupError(null);
         }
@@ -217,15 +226,23 @@ function Navigator() {
   // Keep the root appearance alive across Clerk transitions. The signed-in
   // AppProvider restores the account's persisted selection after local data is
   // ready; resetting here used to race that hydration and flash a different UI.
-  useEffect(() => { if (isLoaded && !isSignedIn) { void invalidateWidgetAccount(); clearMonitoringUser(); setLocalAccount(null); setActiveLanguage('en'); clearAccountReminders().catch(() => undefined); } }, [isLoaded, isSignedIn]);
+  useEffect(() => { if (isLoaded && !isSignedIn) { void invalidateWidgetAccount().catch(cause => reportFailure('signout-widget', cause)); clearMonitoringUser(); setLocalAccount(null); setActiveLanguage('en'); clearAccountReminders().catch(() => undefined); } }, [isLoaded, isSignedIn]);
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') void retryFailedWidgetCleanup().catch(cause => reportFailure('widget-cleanup-retry', cause));
+    });
+    return () => listener.remove();
+  }, []);
   const gate = clerkGateState(isLoaded, isSignedIn, userId);
   useEffect(() => { authDiagnostic('protected route gate', { gate }, 'NAVIGATION'); }, [gate]);
   if (gate === 'loading') return <Loading/>;
   const signedIn = gate === 'signed-in';
-  const view = accountDeletionView({ signedIn, userId, authenticated: isAuthenticated, pending, current: currentDeletion, blocked });
+  const visiblePending = pendingDismissed ? [] : pending;
+  const view = accountDeletionView({ signedIn, userId, authenticated: isAuthenticated, pending: visiblePending, current: currentDeletion, blocked });
   if (view === 'loading') return <Loading/>;
-  const accountReceipt = pending?.find(item => item.userId === userId)?.receipt ?? currentDeletion?.receipt ?? null;
-  if (view === 'progress') return <DeletionProgress receipt={signedIn ? accountReceipt : pending?.[0]?.receipt ?? null} signedIn={signedIn} cleanupError={cleanupError}/>;
+  const currentPending = pending?.find(item => item.userId === userId);
+  const accountReceipt = currentPending?.receipt ?? currentDeletion?.receipt ?? null;
+  if (view === 'progress') return <DeletionProgress receipt={signedIn ? accountReceipt : pending?.[0]?.receipt ?? null} signedIn={signedIn} cleanupError={cleanupError} language={currentPending?.language ?? pending?.[0]?.language ?? 'en'} onContinue={() => setPendingDismissed(true)}/>;
   return signedIn && userId ? <LocalAccount key={userId} userId={userId}><AuthenticatedStack signedIn={signedIn}/></LocalAccount> : <AuthStack/>;
 }
 
@@ -240,7 +257,7 @@ function ConfigurationError({ error }: { error: Error }) {
 
 export default function Root() {
   if (configError || !convex) return <ConfigurationError error={configError ?? new Error('Invalid Cubyfit configuration')}/>;
-  return <SafeAreaProvider><VoltThemeProvider><AppFonts><MotionProvider><ClerkProvider publishableKey={publishableKey!} tokenCache={tokenCache}>
+  return <SafeAreaProvider><MonitoringRouterBridge/><VoltThemeProvider><AppFonts><MotionProvider><ClerkProvider publishableKey={publishableKey!} tokenCache={tokenCache}>
     <ConvexProviderWithClerk client={convex} useAuth={useAuth}><SubscriptionProvider><Navigator/></SubscriptionProvider></ConvexProviderWithClerk>
   </ClerkProvider></MotionProvider></AppFonts></VoltThemeProvider></SafeAreaProvider>;
 }

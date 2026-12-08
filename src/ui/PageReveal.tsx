@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 import React, { useEffect, useRef } from 'react';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -24,8 +25,8 @@ export function PageReveal({ children, sequence }: { children: React.ReactNode; 
     progress.value = withTiming(1, { duration: PAGE_REVEAL_MS, easing: Easing.bezier(0.22, 1, 0.36, 1) });
   }, [progress, sequence]);
   const style = useAnimatedStyle(() => ({
-    opacity: START_OPACITY + (1 - START_OPACITY) * progress.value,
-    transform: [{ translateY: (1 - progress.value) * START_OFFSET }],
+    opacity: START_OPACITY + (1 - START_OPACITY) * animationValue(progress, 1),
+    transform: [{ translateY: (1 - animationValue(progress, 1)) * START_OFFSET }],
   }));
   // This full-screen animation is visual-only. Keep its ScrollView children
   // eligible for touches while a tab reveal is settling on iOS.

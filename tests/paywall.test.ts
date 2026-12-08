@@ -66,7 +66,7 @@ describe('paywall copy', () => {
 });
 
 describe('entitlement', () => {
-  const info = { entitlements: { active: { pro: {} } } } as never;
+  const info = { entitlements: { verification: 'VERIFIED', active: { pro: { isActive: true, verification: 'VERIFIED' } } } } as never;
   it('requires the configured entitlement ID', () => {
     expect(hasPremium(info, 'pro')).toBe(true);
     expect(hasPremium(info, 'other')).toBe(false);

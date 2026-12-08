@@ -4,7 +4,8 @@ import { sanitizeMonitoringEvent } from './monitoringSanitizer';
 
 const dsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
 export const monitoringEnabled = Boolean(dsn);
-const environment = __DEV__ ? 'development' : 'production';
+const buildFlags = Constants.expoConfig?.extra?.admob as { internalBuild?: boolean; productionBuild?: boolean } | undefined;
+const environment = buildFlags?.internalBuild ? 'internal' : __DEV__ ? 'development' : buildFlags?.productionBuild ? 'production' : 'preview';
 const version = Constants.expoConfig?.version ?? 'unknown';
 const lastReport = new Map<string, number>();
 
@@ -18,9 +19,13 @@ if (dsn) {
     attachScreenshot: false,
     attachViewHierarchy: false,
     enableAutoSessionTracking: false,
-    tracesSampleRate: __DEV__ ? 0 : 0.05,
+    tracesSampleRate: 0,
+    profilesSampleRate: 0,
+    tracePropagationTargets: [],
+    maxBreadcrumbs: 0,
     integrations: [Sentry.expoRouterIntegration()],
-    beforeBreadcrumb: breadcrumb => breadcrumb.category === 'navigation' ? { ...breadcrumb, data: undefined } : null,
+    beforeBreadcrumb: () => null,
+    beforeSendTransaction: () => null,
     // Error strings and URLs can contain fitness data or auth callbacks.
     beforeSend: sanitizeMonitoringEvent,
   });

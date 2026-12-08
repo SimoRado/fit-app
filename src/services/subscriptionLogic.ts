@@ -45,12 +45,14 @@ export function resolveRevenueCatApiKey(input: {
   androidKey: string | undefined;
   iosKey: string | undefined;
 }): RevenueCatKeyConfiguration {
-  const apiKey = input.development
-    ? input.platform === 'ios' && input.developmentIosKey ? input.developmentIosKey : input.testKey
-    : input.platform === 'android' ? input.androidKey : input.iosKey;
+  const developmentIosKey = input.developmentIosKey?.trim();
+  const usesDevelopmentIosKey = input.development && input.platform === 'ios' && !!developmentIosKey;
+  const apiKey = (input.development
+    ? usesDevelopmentIosKey ? developmentIosKey : input.testKey
+    : input.platform === 'android' ? input.androidKey : input.iosKey)?.trim();
   if (!apiKey) return { apiKey: undefined, error: input.development ? 'RevenueCat Test Store key is missing.' : 'RevenueCat production key is missing.' };
-  if (input.development && input.platform === 'ios' && input.developmentIosKey && !apiKey.startsWith('appl_')) return { apiKey, error: 'RevenueCat development iOS key is invalid.' };
-  if (input.development && !input.developmentIosKey && !apiKey.startsWith('test_')) return { apiKey, error: 'Only a RevenueCat Test Store public key is allowed here.' };
+  if (usesDevelopmentIosKey && !apiKey.startsWith('appl_')) return { apiKey, error: 'RevenueCat development iOS key is invalid.' };
+  if (input.development && !usesDevelopmentIosKey && !apiKey.startsWith('test_')) return { apiKey, error: 'Only a RevenueCat Test Store public key is allowed here.' };
   if (!input.development && apiKey.startsWith('test_')) return { apiKey, error: 'RevenueCat Test Store is disabled in release builds.' };
   // RevenueCat issues app-specific public keys. Validating the public prefix
   // prevents a cross-platform key from turning a StoreKit build into a
@@ -67,14 +69,27 @@ export function subscriptionPackages(offering: PurchasesOffering | null): { annu
 }
 
 /** Pro is active only when the verified entitlement ID is active in CustomerInfo. */
+export type PremiumDecision = 'unresolved' | 'verified-active' | 'verified-inactive' | 'verification-failed' | 'not-requested';
+
+/** The SDK owns cache expiry and offline grace. Only its verified entitlement can authorize Pro. */
+export function premiumDecision(info: CustomerInfo | null, entitlementId?: string): PremiumDecision {
+  if (!info || !entitlementId) return 'unresolved';
+  const verification = info.entitlements.verification;
+  if (verification === 'FAILED') return 'verification-failed';
+  if (verification !== 'VERIFIED' && verification !== 'VERIFIED_ON_DEVICE') return 'not-requested';
+  const item = info.entitlements.active[entitlementId];
+  return item?.isActive === true && (item.verification === 'VERIFIED' || item.verification === 'VERIFIED_ON_DEVICE')
+    ? 'verified-active' : 'verified-inactive';
+}
+
 export function hasPremium(info: CustomerInfo | null, entitlementId?: string): boolean {
-  return !!entitlementId && activeEntitlements(info, entitlementId).length > 0;
+  return premiumDecision(info, entitlementId) === 'verified-active';
 }
 
 export function activeEntitlements(info: CustomerInfo | null, entitlementId?: string): string[] {
   if (!info) return [];
   const ids = Object.keys(info.entitlements.active);
-  return entitlementId ? ids.filter(id => id === entitlementId) : ids;
+  return entitlementId ? (hasPremium(info, entitlementId) ? [entitlementId] : []) : ids;
 }
 
 /**
@@ -85,6 +100,7 @@ export function activeEntitlements(info: CustomerInfo | null, entitlementId?: st
 export function customerInfoEntitlementSnapshot(info: CustomerInfo | null, entitlementId: string) {
   return {
     expectedEntitlementActive: hasPremium(info, entitlementId),
+    verification: info?.entitlements.verification ?? 'UNKNOWN',
     activeEntitlementIds: Object.keys(info?.entitlements.active ?? {}),
     knownEntitlementIds: Object.keys(info?.entitlements.all ?? {}),
     activeSubscriptionProductIds: info?.activeSubscriptions ?? [],

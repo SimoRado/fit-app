@@ -1,11 +1,14 @@
 import type { OutboxRow, SyncKind } from '../data/syncOrder';
 
-export type FailureCategory = 'validation' | 'dependency' | 'auth' | 'network' | 'temporary';
+export type FailureCategory = 'validation' | 'dependency' | 'auth' | 'network' | 'temporary' | 'quota' | 'upgrade';
 
 export function classifySyncFailure(cause: unknown): FailureCategory {
   const message = cause instanceof Error ? cause.message : String(cause);
   if (/network|fetch|connection|offline|timeout|websocket/i.test(message)) return 'network';
   if (/Authentication required|Account deletion in progress|Unauthenticated/i.test(message)) return 'auth';
+  if (/Sync account mismatch/i.test(message)) return 'auth';
+  if (/Sync protocol upgrade|required app update/i.test(message)) return 'upgrade';
+  if (/quota_exceeded|storage quota/i.test(message)) return 'quota';
   if (/Parent record is not synchronized|Custom food is not synchronized|Exercise is not synchronized/i.test(message)) return 'dependency';
   if (/Invalid (record|sync|catalog|portion|food|habit|weight|profile|language|calorie|target|nutrition|workout)|Record too large|Only custom exercises|Record ID mismatch|Operation ID reused/i.test(message)) return 'validation';
   return 'temporary';
@@ -13,6 +16,18 @@ export function classifySyncFailure(cause: unknown): FailureCategory {
 
 export function retryDelayMs(attempts: number) {
   return Math.min(300_000, 5_000 * 2 ** Math.min(6, Math.max(0, attempts - 1)));
+}
+
+export function retryDelayWithJitter(attempts: number, random = Math.random) {
+  return Math.round(retryDelayMs(attempts) * (0.75 + Math.max(0, Math.min(1, random())) * 0.5));
+}
+
+export function syncPollDelayMs(foreground: boolean, catchingUp: boolean, pending: number, failureCount: number) {
+  if (!foreground) return null;
+  if (catchingUp) return 5_000;
+  if (pending > 0) return 20_000;
+  if (failureCount > 0) return 60_000;
+  return 120_000;
 }
 
 const parents: Partial<Record<SyncKind, SyncKind[]>> = {

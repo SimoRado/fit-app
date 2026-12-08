@@ -49,3 +49,12 @@ export function effectiveWeightRange(selected: WeightRangeKey, signal: ProSignal
 export function parseWeightRange(value: unknown): WeightRangeKey {
   return typeof value === 'string' && (weightRanges as readonly string[]).includes(value) ? value as WeightRangeKey : '7D';
 }
+
+/** Progress card aliases for the same 7D/30D/extended chart policy. */
+export type ProgressWeightRange = 'Week' | 'Month' | 'All';
+export function canUseProgressWeightRange(range: ProgressWeightRange, signal: ProSignal): boolean {
+  return range !== 'All' || canUseWeightRange('90D', signal);
+}
+export function effectiveProgressWeightRange(range: ProgressWeightRange, signal: ProSignal): ProgressWeightRange {
+  return canUseProgressWeightRange(range, signal) ? range : 'Month';
+}

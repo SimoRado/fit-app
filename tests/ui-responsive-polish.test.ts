@@ -134,7 +134,7 @@ describe('responsive floating tab bar', () => {
   it('the bar reads its geometry from tabBarLayout and keeps immediate selection feedback', () => {
     const tabs = read('src/app/(tabs)/_layout.tsx');
     expect(tabs).toContain('const layout = useMemo(() => tabBarLayout(width, labels), [width, labels]);');
-    expect(tabs).toContain('interpolate(progress.value, [0, 1], [inactiveWidth, activeWidth])');
+    expect(tabs).toContain('interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [inactiveWidth, activeWidth])');
     expect(tabs).not.toContain('width * 2.7');
     expect(tabs).toContain('setPendingKey(route.key); markTabPhase(route.name, \'selection feedback\')');
   });

@@ -46,8 +46,12 @@ export class WidgetTimelineController {
     return this.writes;
   }
 
-  invalidate(expectedUser: string | undefined, widgets: TimelineWidgets | null) {
-    if (!this.gate.invalidate(expectedUser)) return Promise.resolve();
+  invalidate(expectedUser: string | undefined, widgets: TimelineWidgets | null, selectedAccount?: string | null) {
+    // A cold startup has no active gate, but iOS can still display yesterday's snapshots.
+    // An account-specific cleanup must never erase a different selected account's widgets.
+    if (expectedUser && this.gate.activeUser !== null && this.gate.activeUser !== expectedUser) return Promise.resolve();
+    if (expectedUser && selectedAccount && selectedAccount !== expectedUser) return Promise.resolve();
+    this.gate.invalidate();
     this.published.clear();
     if (!widgets) return Promise.resolve();
     const neutral = neutralSnapshots('signedOut');
@@ -62,9 +66,10 @@ export class WidgetTimelineController {
   }
 
   activate(user: string, widgets: TimelineWidgets | null) {
-    if (this.gate.activeUser === user) return;
-    void this.invalidate(undefined, widgets).catch(() => undefined);
+    if (this.gate.activeUser === user) return Promise.resolve();
+    const cleanup = this.invalidate(undefined, widgets);
     this.gate.activate(user);
+    return cleanup;
   }
 
   publish(user: string, selectedAccount: () => string | null, currentDay: () => string, epoch: number, today: string, current: WidgetSnapshots, tomorrow: WidgetSnapshots, midnight: Date, widgets: TimelineWidgets) {

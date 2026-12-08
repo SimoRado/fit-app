@@ -1,4 +1,5 @@
 import { db } from './db';
+import { withUserRequestedDeletion } from './syncDeletionIntent';
 import { uid, validDay } from '../core/date';
 import { FoodInput, Meal, Nutrients, parseCalorieDisplay, pickRecentFoods, recentFoodIdentity, validateFood, type CalorieDisplay } from '../core/nutrition';
 import { toGrams, type FoodUnit } from '../core/foodUnits';
@@ -160,10 +161,10 @@ export async function saveFoodEntry(input: FoodInput, options: { id?: string; fo
 }
 export async function deleteFoodEntry(entryId: string) {
   const id = await owner();
-  await (await db()).withExclusiveTransactionAsync(async tx => {
+  await (await db()).withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
     await tx.runAsync('DELETE FROM food_entries WHERE id=? AND owner_id=?', entryId, id);
     await tx.runAsync('DELETE FROM preferences WHERE key=?', `food-unit:${entryId}`);
-  });
+  }));
 }
 export async function customFoods(): Promise<CustomFood[]> {
   const id = await owner();
@@ -171,10 +172,13 @@ export async function customFoods(): Promise<CustomFood[]> {
 }
 export async function deleteCustomFood(foodId: string) {
   const id = await owner();
-  await (await db()).withExclusiveTransactionAsync(async tx => {
+  await (await db()).withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
+    // The serialized writer does not enforce ON DELETE SET NULL. Preserve logged nutrition
+    // snapshots while detaching the deleted reusable food, and queue the changed entries.
+    await tx.runAsync('UPDATE food_entries SET food_id=NULL WHERE food_id=? AND owner_id=?', foodId, id);
     await tx.runAsync('DELETE FROM custom_foods WHERE id=? AND owner_id=?', foodId, id);
     await tx.runAsync('DELETE FROM preferences WHERE key=?', `custom-food-unit:${foodId}`);
-  });
+  }));
 }
 export async function reusableFoods(query: string): Promise<ReusableFood[]> {
   const id = await owner();

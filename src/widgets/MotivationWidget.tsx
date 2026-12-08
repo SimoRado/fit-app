@@ -1,10 +1,11 @@
 import { Capsule, HStack, Image, Rectangle, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import { accessibilityHidden, accessibilityLabel, aspectRatio, bold, clipped, containerBackground, font, foregroundStyle, frame, italic, kerning, layoutPriority, lineLimit, minimumScaleFactor, multilineTextAlignment, padding, privacySensitive, resizable, widgetURL } from '@expo/ui/swift-ui/modifiers';
-import { createWidget, type WidgetEnvironment } from 'expo-widgets';
+import { type WidgetEnvironment } from 'expo-widgets';
 import { PlatformColor } from 'react-native';
 import type { MotivationPhrase, MotivationSnapshot } from './model';
 import type { MotivationBackground } from './motivationBackgrounds';
 import { initialWidgetTheme } from './initialTheme';
+import { defineWidget } from './registration';
 
 /**
  * Cubyfit Motivation — a complete daily phrase over a scenic photo. Display only; tapping opens
@@ -30,14 +31,14 @@ const MotivationView = (props: MotivationSnapshot, environment: WidgetEnvironmen
 
   // ------------------------------------------------------------------ lock screen
   if (family === 'accessoryInline') {
-    return <HStack modifiers={[widgetURL(props.url), accessibilityLabel(label), containerBackground('#00000000', 'widget')]}>
+    return <HStack modifiers={[widgetURL(props.url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget')]}>
       <Image systemName="sparkle"/>
       <Text modifiers={[privacySensitive()]}>{ready ? props.inline : props.title}</Text>
     </HStack>;
   }
   if (family === 'accessoryRectangular') {
     const heading = ready && props.rect.category ? (lotus ? props.dailyLabel : `${props.dailyLabel} · ${props.rect.category}`) : props.dailyLabel;
-    return <VStack spacing={1} alignment={rtl ? 'trailing' : 'leading'} modifiers={[widgetURL(props.url), accessibilityLabel(label), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'topTrailing' : 'topLeading' })]}>
+    return <VStack spacing={1} alignment={rtl ? 'trailing' : 'leading'} modifiers={[widgetURL(props.url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'topTrailing' : 'topLeading' })]}>
       <Text modifiers={[font({ size: 12, weight: 'medium' }), foregroundStyle({ type: 'hierarchical', style: 'secondary' }), lineLimit(1), minimumScaleFactor(0.8)]}>{heading}</Text>
       <Text modifiers={[font({ size: ready ? props.rect.fontSize : 13, weight: 'bold' }), multilineTextAlignment(rtl ? 'trailing' : 'leading'), minimumScaleFactor(0.85), layoutPriority(2), privacySensitive()]}>{ready ? props.rect.text : notice}</Text>
     </VStack>;
@@ -153,7 +154,7 @@ const MotivationView = (props: MotivationSnapshot, environment: WidgetEnvironmen
   </ZStack>;
 };
 
-export default createWidget('CubyfitMotivation', MotivationView, {
+export default defineWidget('CubyfitMotivation', MotivationView, {
   state: 'unavailable', day: '', dayLabel: '', title: 'Motivation', message: 'Open Cubyfit to see today', refreshMessage: 'Open Cubyfit to refresh', accessibility: 'Cubyfit Motivation',
   theme: initialWidgetTheme, rtl: false, url: 'betterday:///motivation',
   phrase: '', attribution: '', category: '',

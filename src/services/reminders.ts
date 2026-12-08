@@ -67,8 +67,18 @@ export function reconcileReminders() {
   return current;
 }
 
-export function clearAccountReminders() {
-  const current = reconcileTail.then(() => Notifications.cancelAllScheduledNotificationsAsync());
+export function clearAccountReminders(clearData?: () => Promise<void>, expectedAccount?: string) {
+  // Keep reset in the scheduling queue: no reconciliation may read old habits between
+  // cancelling their reminders and deleting their rows.
+  const current = reconcileTail.then(async () => {
+    const assertAccount = () => { if (expectedAccount && getLocalAccount() !== expectedAccount) throw Error('Account changed before local reset'); };
+    assertAccount();
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    assertAccount();
+    await Notifications.dismissAllNotificationsAsync();
+    assertAccount();
+    await clearData?.();
+  });
   reconcileTail = current.then(() => undefined, () => undefined);
   return current;
 }

@@ -1,5 +1,6 @@
 import { db } from './db';
 import { favoriteIds, loadDailyDeck, setFavorite } from './motivation';
+import { withUserRequestedDeletion } from './syncDeletionIntent';
 
 /** App-facing wrappers on the signed-in account's database. */
 export const motivationStore = {
@@ -7,6 +8,6 @@ export const motivationStore = {
   favorites: async (ownerId: string) => favoriteIds(await db(), ownerId),
   setFavorite: async (ownerId: string, cardId: string, saved: boolean) => {
     const d = await db();
-    await d.withExclusiveTransactionAsync(async tx => { await setFavorite(tx, ownerId, cardId, saved); });
+    await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, () => setFavorite(tx, ownerId, cardId, saved)); });
   },
 };

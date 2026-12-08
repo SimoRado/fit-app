@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 /**
  * Volt design kit: native equivalents of the shared building blocks used by
  * the Cubyfit Volt prototype (card8, pills, SqRings, Horseshoe, row8, secl,
@@ -158,7 +159,7 @@ function SquareRing({ index, value, color, track, reduced }: { index: number; va
   useEffect(() => {
     progress.value = reduced ? target : withDelay(index * 120, withTiming(target, { duration: 1200, easing: outEase }));
   }, [index, progress, reduced, target]);
-  const animatedProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - progress.value) }));
+  const animatedProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - animationValue(progress, reduced ? target : 0)) }));
   return <G>
     <Rect x={o} y={o} width={w} height={w} rx={rx} fill="none" stroke={track} strokeWidth={sw}/>
     <AnimatedRect x={o} y={o} width={w} height={w} rx={rx} fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeDasharray={`${length} ${length}`} animatedProps={animatedProps}/>
@@ -215,14 +216,14 @@ export function Horseshoe({ value, big, label, width = 240, percentLabel, durati
   // The ring always continues from where it is (date switches, edits); it never resets to zero.
   useEffect(() => { progress.value = reduced ? shown : withTiming(shown, { duration, easing: outEase }); }, [progress, reduced, shown, duration]);
   useEffect(() => { badge.value = reduced ? 1 : withDelay(Math.min(1050, duration), withTiming(1, { duration: 400 })); }, [badge, reduced, duration]);
-  const arcProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - progress.value) }));
+  const arcProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - animationValue(progress, reduced ? shown : 0)) }));
   const height = width * 196 / 240;
   const scale = width / 240, size = 47.5 * scale;
   const { cx, cy, start, end } = HORSESHOE;
   // The % badge rides the end of the arc on the UI thread.
   const badgeStyle = useAnimatedStyle(() => {
-    const angle = start - (start - end) * progress.value;
-    return { opacity: badge.value, transform: [{ translateX: (cx + R * Math.cos(angle)) * scale - size / 2 }, { translateY: (cy - R * Math.sin(angle)) * scale - size / 2 }] };
+    const angle = start - (start - end) * animationValue(progress, reduced ? shown : 0);
+    return { opacity: animationValue(badge, reduced ? 1 : 0), transform: [{ translateX: (cx + R * Math.cos(angle)) * scale - size / 2 }, { translateY: (cy - R * Math.sin(angle)) * scale - size / 2 }] };
   });
   return <View style={{ width, height, alignSelf: 'center' }}>
     <Svg width={width} height={height} viewBox="0 0 240 196">
@@ -249,7 +250,7 @@ export function MiniBar({ value, color, track, height = 6, duration = 900 }: { v
   const target = Math.max(0, Math.min(1, value));
   const progress = useSharedValue(reduced ? target : 0);
   useEffect(() => { progress.value = reduced ? target : withTiming(target, { duration, easing: outEase }); }, [progress, reduced, target, duration]);
-  const style = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  const style = useAnimatedStyle(() => ({ width: `${animationValue(progress, reduced ? target : 0) * 100}%` }));
   return <View style={{ height, borderRadius: height / 2, backgroundColor: track, overflow: 'hidden' }}><Animated.View style={[{ height: '100%', borderRadius: height / 2, backgroundColor: color }, style]}/></View>;
 }
 
@@ -289,7 +290,7 @@ export function UnderlineTabs<T extends string>({ options, value, onChange, labe
   const position = useSharedValue(index);
   useEffect(() => { position.value = reduced ? index : withTiming(index, { duration: 350, easing: outEase }); }, [index, position, reduced]);
   const cell = width / Math.max(1, options.length);
-  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * cell + cell / 2 - 14 }] }));
+  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: animationValue(position, index) * cell + cell / 2 - 14 }] }));
   return <View onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: p.border }}>
     {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: option === value }} accessibilityHint={hints?.[option]} onPress={() => onChange(option)} style={{ flex: 1, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: option === value ? p.text : p.muted, fontFamily: fonts.bold, fontSize: 13.5 }}>{labels?.[option] ?? option}</Text>
@@ -308,7 +309,7 @@ export function Segmented<T extends string>({ options, value, onChange, labels, 
   const position = useSharedValue(index);
   useEffect(() => { position.value = reduced ? index : withTiming(index, { duration: MOTION.segment, easing: outEase }); }, [index, position, reduced]);
   const cell = (width - 8) / Math.max(1, options.length);
-  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(position.value, [0, Math.max(1, options.length - 1)], [0, cell * Math.max(1, options.length - 1)]) }] }));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(animationValue(position, index), [0, Math.max(1, options.length - 1)], [0, cell * Math.max(1, options.length - 1)]) }] }));
   return <View onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', alignSelf: stretch ? 'stretch' : 'flex-start', padding: 4, borderRadius: 999, backgroundColor: p.light ? p.soft1 : p.card2 }}>
     {width > 0 && <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 4, top: 4, bottom: 4, width: cell, borderRadius: 999, backgroundColor: p.light ? p.c8 : p.elevated, boxShadow: p.light ? '0px 2px 8px rgba(42,9,80,0.14)' : undefined }, thumb]}/>}
     {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: option === value }} accessibilityHint={hints?.[option]} onPress={() => onChange(option)} style={{ flex: stretch ? 1 : undefined, minHeight: 34, paddingHorizontal: 14, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }}>

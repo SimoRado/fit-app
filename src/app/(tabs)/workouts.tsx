@@ -28,6 +28,7 @@ import { useSubscription } from '../../state/subscriptions';
 import { useSegmentThumb } from '../../ui/segmentMotion';
 import { RestTimerSheet } from '../../ui/RestTimerSheet';
 import { REST_PREFERENCE_KEY, formatRestSeconds, parseRestSeconds } from '../../core/restTimer';
+import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
 import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMonth } from '../../ui/ProgressCalendar';
 import { dayLabel, type CalendarCell, type MiniCell } from '../../ui/HistoryCalendar';
 
@@ -128,7 +129,10 @@ export default function Workouts() {
   const last30 = training.filter(workout => workout.day >= addDays(today, -29));
   const avgMinutes = last30.filter(workout => workout.duration_min).length ? Math.round(last30.reduce((sum, workout) => sum + (workout.duration_min ?? 0), 0) / last30.filter(workout => workout.duration_min).length) : null;
   const exerciseName = useMemo(() => new Map(exercises.map(exercise => [exercise.id, exercise])), [exercises]);
-  const startRoutine = (routine: Routine) => router.push({ pathname: '/workout-form', params: { routine: routine.id } });
+  const startRoutine = (routine: Routine) => {
+    if (!profile) return;
+    router.push({ pathname: '/workout-form', params: { routine: routine.id, launch: issueWorkoutLaunchIntent(profile.id, routine.id) } });
+  };
   const routineIds = useMemo(() => new Set(routines.map(routine => routine.id)), [routines]);
   const linksOf = (routineId: string) => links.filter(link => link.routine_id === routineId);
   /** Planned sets for a routine, aligned with its exercise order (empty when none were planned). */

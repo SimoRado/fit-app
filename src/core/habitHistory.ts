@@ -194,3 +194,9 @@ export function historyAccess(isPro: boolean, today: string): HistoryAccess {
     canSeeDetail: day => day <= today && (isPro || monthKey(day) === current),
   };
 }
+
+/** Apply the same dated-detail rule to direct routes and sheet entry points. */
+export function visibleHabitCompletions<T extends { day: string }>(records: T[], isPro: boolean, today: string): T[] {
+  const access = historyAccess(isPro, today);
+  return records.filter(record => access.canSeeDetail(record.day));
+}

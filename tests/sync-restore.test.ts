@@ -11,7 +11,8 @@ vi.mock('../src/data/db', () => ({
   getLocalAccount: () => fixture.account,
   ensureExerciseCatalog: async () => {},
 }));
-import { applyCloud } from '../src/data/syncLocal';
+import { applyCloud, syncCursor } from '../src/data/syncLocal';
+import type { SyncCursor } from '../src/services/syncEngine';
 
 type TestDb = {
   getAllAsync: (sql: string, ...args: (string | number | null)[]) => Promise<unknown[]>;
@@ -63,6 +64,7 @@ describe('cloud restore into account SQLite', () => {
     expect(raw.prepare("SELECT count(*) AS n FROM sync_outbox WHERE kind='food_entries'").get()?.n).toBe(1);
     expect(await applyCloud([cloud('food_entries', food.id, { ...food, grams: 175 }, 2)], 'user_A')).toEqual({ applied: 0, conflicts: 1 });
     expect(raw.prepare('SELECT grams FROM food_entries WHERE id=?').get(food.id)?.grams).toBe(200);
+    expect(raw.prepare('SELECT payload,revision,deleted FROM sync_conflicts WHERE kind=? AND record_id=?').get('food_entries', food.id)).toEqual({ payload: JSON.stringify({ ...food, grams: 175 }), revision: 2, deleted: 0 });
     raw.close();
   });
   it('rejects a different account and applies a cloud deletion without recreating the row', async () => {
@@ -71,6 +73,19 @@ describe('cloud restore into account SQLite', () => {
     expect(await applyCloud([cloud('food_entries', food.id, null, 2)], 'user_A')).toEqual({ applied: 1, conflicts: 0 });
     expect(raw.prepare('SELECT count(*) AS n FROM food_entries').get()?.n).toBe(0);
     expect(await applyCloud([cloud('food_entries', food.id, null, 2)], 'user_A')).toEqual({ applied: 0, conflicts: 0 });
+    raw.close();
+  });
+
+  it('commits each page cursor with its records and rolls both back on a failed local transaction', async () => {
+    const first: SyncCursor = { version: 2, phase: 'snapshot', watermark: 10, cursor: 'page-2' };
+    const resumed: SyncCursor = { version: 2, phase: 'changes', sequence: 10, watermark: null };
+    await applyCloud([cloud('profile', profile.id, profile)], 'user_A', first);
+    expect(await syncCursor()).toEqual(first);
+    await expect(applyCloud([{ kind: 'unknown', clientId: 'bad', payload: '{}', revision: 1, deleted: false }], 'user_A', resumed)).rejects.toThrow('Invalid cloud record');
+    expect(await syncCursor()).toEqual(first);
+    expect(raw.prepare('SELECT count(*) AS n FROM profile').get()?.n).toBe(1);
+    await applyCloud([], 'user_A', resumed);
+    expect(await syncCursor()).toEqual(resumed);
     raw.close();
   });
 });

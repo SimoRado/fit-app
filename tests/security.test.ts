@@ -9,84 +9,69 @@ import { adultAgreement } from './eligibilityFixture';
 const modules = import.meta.glob('../convex/**/*.{ts,js}');
 const date = '2026-11-04';
 const createdAt = `${date}T12:00:00.000Z`;
-const profile = { clientId: 'profile-1', name: 'Alice', birthDate: '1995-01-02', heightCm: 170, startWeight: 75, experience: 'Beginner', fitnessGoal: 'Health', growthGoals: '', language: 'en', completedAt: createdAt };
-const habit = { clientId: 'habit-1', name: 'Walk', description: '', category: 'Fitness', icon: '✓', frequency: 'daily' as const, days: [], weeklyTarget: 3, startDate: date, archived: false, createdAt };
-const weight = { clientId: 'weight-1', day: date, kg: 75, note: '', createdAt };
+const profile = { id: 'profile-1', name: 'Alice', birth_date: '1995-01-02', height_cm: 170, start_weight: 75, target_weight: null, experience: 'Beginner', fitness_goal: 'Health', growth_goals: '', language: 'en', completed_at: createdAt };
+const habit = { id: 'habit-1', owner_id: profile.id, name: 'Walk', description: '', category: 'Fitness', icon: '✓', frequency: 'daily', days: '', weekly_target: 3, start_date: date, archived: 0, reminder_time: null, created_at: createdAt };
+const weight = { id: 'weight-1', owner_id: profile.id, day: date, kg: 75, note: '', created_at: createdAt };
+const op = (n: number) => n.toString(16).padStart(32, '0');
 const setup = () => convexTest(schema, modules);
 
 describe('public Convex function security', () => {
-  it('rejects every private entry point without an identity', async () => {
+  it('rejects private reads and writes without an identity', async () => {
     const t = setup();
     const calls = [
-      () => t.query(api.identity.current, {}), () => t.query(api.profile.current, {}), () => t.mutation(api.profile.save, profile),
-      () => t.query(api.habits.list, {}), () => t.mutation(api.habits.save, habit),
-      () => t.mutation(api.habits.setCompletion, { habitClientId: habit.clientId, day: date, completed: true }),
-      () => t.query(api.habits.completions, { habitClientId: habit.clientId }),
-      () => t.query(api.weights.history, {}), () => t.mutation(api.weights.save, weight),
-      () => t.mutation(api.weights.remove, { clientId: weight.clientId }),
-      () => t.query(api.records.list, { table: 'workouts' }), () => t.query(api.records.get, { table: 'profiles', clientId: profile.clientId }),
+      () => t.query(api.identity.current, {}), () => t.query(api.profile.current, {}), () => t.mutation(api.profile.save, { clientId: 'p', name: 'A', birthDate: '1990-01-01', heightCm: 170, startWeight: 70, experience: 'Beginner', fitnessGoal: 'Health', growthGoals: '', language: 'en', completedAt: createdAt }),
+      () => t.query(api.habits.list, {}), () => t.mutation(api.habits.save, { clientId: 'h', name: 'Walk', description: '', category: 'Fitness', icon: '✓', frequency: 'daily' as const, days: [], weeklyTarget: 3, startDate: date, archived: false, createdAt }),
+      () => t.mutation(api.habits.setCompletion, { habitClientId: 'h', day: date, completed: true }),
+      () => t.query(api.habits.completions, { habitClientId: 'h' }), () => t.query(api.weights.history, {}),
+      () => t.mutation(api.weights.save, { clientId: 'w', day: date, kg: 75, note: '', createdAt }), () => t.mutation(api.weights.remove, { clientId: 'w' }),
+      () => t.query(api.records.list, { table: 'workouts' }), () => t.query(api.records.get, { table: 'profiles', clientId: 'p' }),
     ];
     for (const call of calls) await expect(call()).rejects.toThrow('Authentication required');
     expect(await t.query(api.health.ping, {})).toEqual({ ok: true });
   });
 
-  it('isolates profile, habits, completions and generic records across users', async () => {
+  it('isolates versioned sync records across authenticated owners', async () => {
     const t = setup();
     const a = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     const b = t.withIdentity({ subject: 'user_B', issuer: 'https://clerk.example' });
-    await a.mutation(api.eligibility.accept, adultAgreement(profile.birthDate));
-    await b.mutation(api.eligibility.accept, adultAgreement(profile.birthDate));
-    await a.mutation(api.profile.save, profile);
-    await a.mutation(api.habits.save, habit);
-    await a.mutation(api.habits.setCompletion, { habitClientId: habit.clientId, day: date, completed: true });
+    await a.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    await b.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    const push = (kind: 'profile' | 'habits' | 'habit_completions', clientId: string, value: object, n: number) => a.mutation(api.sync.apply, { kind, clientId, payload: JSON.stringify(value), expectedRevision: 0, operationId: op(n), expectedSubject: 'user_A' });
+    await push('profile', profile.id, profile, 1);
+    await push('habits', habit.id, habit, 2);
+    const completion = { id: `${habit.id}:${date}`, habit_id: habit.id, day: date, created_at: createdAt };
+    await push('habit_completions', completion.id, completion, 3);
     expect(await b.query(api.profile.current, {})).toBeNull();
     expect(await b.query(api.habits.list, {})).toEqual([]);
-    expect(await b.query(api.habits.completions, { habitClientId: habit.clientId })).toEqual([]);
-    expect(await b.query(api.records.get, { table: 'profiles', clientId: profile.clientId })).toBeNull();
-    expect(await b.query(api.records.list, { table: 'habitCompletions' })).toEqual([]);
-    await expect(b.mutation(api.habits.setCompletion, { habitClientId: habit.clientId, day: date, completed: false })).rejects.toThrow('Habit not found');
-    expect(await a.query(api.habits.completions, { habitClientId: habit.clientId })).toHaveLength(1);
+    expect(await b.query(api.records.get, { table: 'profiles', clientId: profile.id })).toBeNull();
+    expect((await b.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).page).toEqual([]);
+    expect((await a.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).page).toHaveLength(3);
+    await expect(b.mutation(api.sync.apply, { kind: 'habits', clientId: 'another', payload: JSON.stringify(habit), expectedRevision: 0, operationId: op(4), expectedSubject: 'user_A' })).rejects.toThrow('Sync account mismatch');
   });
 
-  it('rejects malformed and out-of-range writes without changing prior records', async () => {
+  it('returns validation and quota outcomes without losing the outbox operation', async () => {
     const t = setup();
     const a = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await a.mutation(api.eligibility.accept, adultAgreement(profile.birthDate));
-    await expect(a.mutation(api.weights.save, { ...weight, kg: -1 })).rejects.toThrow('Invalid weight');
-    await expect(a.mutation(api.weights.save, { ...weight, day: '2026-02-30' })).rejects.toThrow('Invalid date');
-    await expect(a.mutation(api.weights.save, { ...weight, note: 'x'.repeat(2001) })).rejects.toThrow('Invalid note');
-    await expect(a.mutation(api.profile.save, { ...profile, name: ' ' })).rejects.toThrow('Invalid name');
-    await expect(a.mutation(api.profile.save, { ...profile, birthDate: '2999-01-01' })).rejects.toThrow('Invalid birth date');
-    await expect(a.mutation(api.profile.save, { ...profile, experience: 'expert-plus' })).rejects.toThrow('Invalid experience');
-    await expect(a.mutation(api.habits.save, { ...habit, weeklyTarget: 8 })).rejects.toThrow('Invalid weekly target');
-    await expect(a.mutation(api.habits.save, { ...habit, days: [1, 1] })).rejects.toThrow('Invalid weekdays');
-    await expect(a.mutation(api.habits.setCompletion, { habitClientId: habit.clientId, day: 'yesterday', completed: true })).rejects.toThrow('Invalid date');
-    expect(await a.query(api.weights.history, {})).toEqual([]);
-    expect(await a.query(api.habits.list, {})).toEqual([]);
+    await a.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    const invalid = { ...weight, kg: -1 };
+    expect(await a.mutation(api.sync.apply, { kind: 'weights', clientId: invalid.id, payload: JSON.stringify(invalid), expectedRevision: 0, operationId: op(5), expectedSubject: 'user_A' })).toMatchObject({ status: 'rejected', code: 'invalid_record' });
+    expect(await a.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).toMatchObject({ page: [] });
+    await expect(a.mutation(api.profile.save, { clientId: 'p', name: 'A', birthDate: '1990-01-01', heightCm: 170, startWeight: 70, experience: 'Beginner', fitnessGoal: 'Health', growthGoals: '', language: 'en', completedAt: createdAt })).rejects.toThrow('Legacy cloud writes are disabled');
+    await expect(a.mutation(api.habits.save, { clientId: 'h', name: 'Walk', description: '', category: 'Fitness', icon: '✓', frequency: 'daily', days: [], weeklyTarget: 3, startDate: date, archived: false, createdAt })).rejects.toThrow('Legacy cloud writes are disabled');
+    await expect(a.mutation(api.weights.save, { clientId: 'w', day: date, kg: 75, note: '', createdAt })).rejects.toThrow('Legacy cloud writes are disabled');
   });
 
-  it('blocks a second profile client ID for the same authenticated owner', async () => {
-    const t = setup(); const a = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await a.mutation(api.eligibility.accept, adultAgreement(profile.birthDate));
-    await a.mutation(api.profile.save, profile);
-    await expect(a.mutation(api.profile.save, { ...profile, clientId: 'other' })).rejects.toThrow('Profile already exists');
-    expect(await a.query(api.records.list, { table: 'profiles' })).toHaveLength(1);
-  });
-
-  it('bounds the unused legacy record list while preserving smaller reads', async () => {
+  it('bounds the unused legacy record list while preserving small historic reads', async () => {
     const t = setup();
     const a = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await a.mutation(api.eligibility.accept, adultAgreement(profile.birthDate));
-    await a.mutation(api.weights.save, weight);
-    expect(await a.query(api.records.list, { table: 'weights' })).toHaveLength(1);
+    await a.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    const owner = await t.run(async ctx => (await ctx.db.query('eligibility').first())!.owner);
     await t.run(async ctx => {
-      const saved = await ctx.db.query('weights').first();
-      if (!saved) throw Error('Missing test weight');
-      for (let i = 0; i < 500; i++) await ctx.db.insert('weights', {
-        ...weight, clientId: `extra-${i}`, owner: saved.owner, updatedAt: Date.now(),
-      });
+      await ctx.db.insert('weights', { clientId: weight.id, owner, day: date, kg: 75, note: '', createdAt, updatedAt: Date.now() });
+      for (let i = 0; i < 500; i++) await ctx.db.insert('weights', { clientId: `extra-${i}`, owner, day: date, kg: 75, note: '', createdAt, updatedAt: Date.now() });
     });
     await expect(a.query(api.records.list, { table: 'weights' })).rejects.toThrow('Legacy record list is too large');
+    await expect(a.query(api.weights.history, {})).rejects.toThrow('Legacy weight history is too large');
   });
 });
 

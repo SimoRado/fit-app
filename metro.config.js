@@ -1,4 +1,5 @@
 const { getSentryExpoConfig } = require('@sentry/react-native/metro');
+const path = require('node:path');
 
 const config = getSentryExpoConfig(__dirname, {
   includeWebReplay: false,
@@ -29,6 +30,11 @@ config.resolver.resolveRequest = (context, moduleName, platform, oldMetroModuleN
     /(?:^|\/)feedback(?:Sync|Async)(?:\.js)?$/i.test(request);
 
   if (isBrowserFeedbackWrapper) return { type: 'empty' };
+  // Sentry 8.28.1 still requests the pre-SDK-58 Router store. Keep route tracing/error context
+  // through an app adapter populated by documented Router hooks; no package edits or fake module.
+  if (origin.includes('/@sentry/react-native/') && request === 'expo-router/build/global-state/router-store') {
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'src/core/sentryRouterCompat.ts') };
+  }
   return sentryResolver(context, moduleName, platform, oldMetroModuleName);
 };
 

@@ -3,7 +3,7 @@ import { Exercise, Favorite, Habit, HabitCompletion, HabitProgress, Measurement,
 import { addDays, dayKey, uid } from '../core/date';
 import { nextAmount } from '../core/habitProgress';
 import { startWorkoutTimer } from '../core/workoutTimer';
-import { exerciseSeeds, migrations } from './schema';
+import { accountDataTables, exerciseSeeds, migrations } from './schema';
 import { routineExerciseListQuery, trainingWorkoutsQuery, workoutExerciseListQuery } from './queries';
 import { localDatabaseName } from './account';
 import { exerciseSearchStatement, importExerciseCatalog, type ExerciseDetail } from './exerciseCatalog';
@@ -14,9 +14,13 @@ import { perfMark, perfNow } from '../core/perf';
 import { historyFirstDay, historyRange, reconcileHistory, withHistory } from './habitHistory';
 import { assertWeightDelete, assertWeightWrite, prepareTodayWeight } from '../core/weightPolicy';
 import { assertMayCreate, type FeatureAccess } from '../services/featureLimits';
+import { withUserRequestedDeletion } from './syncDeletionIntent';
 
 let promise: Promise<SQLite.SQLiteDatabase> | undefined;
 let activeAccount: string | null = null;
+let localDataEpoch = 0;
+/** Invalidates asynchronous reads and sync cycles when the selected data is reset. */
+export function getLocalDataEpoch() { return localDataEpoch; }
 const connections = new Map<string, Promise<SQLite.SQLiteDatabase>>();
 const removals = new Map<string, Promise<void>>();
 
@@ -79,7 +83,7 @@ export { storageErrorMessage } from '../core/errors';
 
 export function setLocalAccount(userId: string | null) {
   if (userId !== null) localDatabaseName(userId);
-  if (activeAccount !== userId) { activeAccount = userId; promise = userId ? connections.get(userId) : undefined; }
+  if (activeAccount !== userId) { localDataEpoch++; activeAccount = userId; promise = userId ? connections.get(userId) : undefined; }
 }
 export function getLocalAccount() { return activeAccount; }
 
@@ -91,7 +95,13 @@ async function removeAccountDatabase(userId: string) {
   await closeWriter(name);
   if (connection) await (await connection).closeAsync();
   catalogStates.delete(userId);
-  await SQLite.deleteDatabaseAsync(name);
+  try { await SQLite.deleteDatabaseAsync(name); }
+  catch (cause) {
+    // SDK 58 reports a missing file as DatabaseNotFoundException. Treat only that case as
+    // idempotent success; open-handle and file errors must remain retryable cleanup failures.
+    const message = cause instanceof Error ? cause.message : '';
+    if (!/DatabaseNotFoundException|database\b.*not found/i.test(message)) throw cause;
+  }
 }
 
 export function removeLocalAccountData(userId: string) {
@@ -214,7 +224,14 @@ export async function remove(table: string, id: string) {
   const d = await db();
   // Earlier weigh-ins are read-only history (see core/weightPolicy).
   if (table === 'weights') assertWeightDelete(await d.getFirstAsync<WeightEntry>('SELECT * FROM weights WHERE id=?', id), dayKey());
-  await d.runAsync(`DELETE FROM ${table} WHERE id=?`, id);
+  if (!['weights', 'measurements', 'profile', 'exercises', 'habits', 'missions', 'routines', 'workouts', 'workout_exercises', 'workout_sets', 'routine_exercises', 'custom_foods', 'food_entries', 'nutrition_targets', 'habit_days'].includes(table)) throw Error('Unsupported record type');
+  await d.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
+    if (table === 'workouts') {
+      await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id=?)', id);
+      await tx.runAsync('DELETE FROM workout_exercises WHERE workout_id=?', id);
+    }
+    await tx.runAsync(`DELETE FROM ${table} WHERE id=?`, id);
+  }));
 }
 
 export type WorkoutBundle = { workout: Workout; exercises: { link: WorkoutExercise; sets: WorkoutSet[] }[] };
@@ -273,11 +290,11 @@ export const repo = {
   deleteHabit: async (id: string) => {
     const d = await db();
     await d.withExclusiveTransactionAsync(async tx => {
-      await withHistory(tx, dayKey(), async () => {
+      await withUserRequestedDeletion(tx, () => withHistory(tx, dayKey(), async () => {
         await tx.runAsync('DELETE FROM habit_progress WHERE habit_id=?', id);
         await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=?', id);
         await tx.runAsync('DELETE FROM habits WHERE id=?', id);
-      });
+      }));
     });
   },
   /** Freezes finished days and refreshes today. Called on launch and resume; mutations do it themselves. */
@@ -298,7 +315,7 @@ export const repo = {
   setHabitAmount: async (habitId: string, day: string, amount: number) => {
     if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw Error('Enter a valid nonnegative amount.');
     const d = await db();
-    await d.withExclusiveTransactionAsync(async tx => { await withHistory(tx, dayKey(), () => writeHabitAmount(tx, habitId, day, () => amount), { habitId, day }); });
+    await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, () => withHistory(tx, dayKey(), () => writeHabitAmount(tx, habitId, day, () => amount), { habitId, day })); });
   },
   /**
    * Atomic accumulative step: reads the stored amount and adds `delta` inside one
@@ -309,17 +326,17 @@ export const repo = {
     if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 1000000) throw Error('Enter a valid amount.');
     const d = await db();
     let result = 0;
-    await d.withExclusiveTransactionAsync(async tx => { result = await withHistory(tx, dayKey(), () => writeHabitAmount(tx, habitId, day, current => nextAmount(current, delta)), { habitId, day }); });
+    await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, async () => { result = await withHistory(tx, dayKey(), () => writeHabitAmount(tx, habitId, day, current => nextAmount(current, delta)), { habitId, day }); }); });
     return result;
   },
-  toggleHabit: async (id: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { await withHistory(tx, dayKey(), async () => { const exists = await tx.getFirstAsync('SELECT id FROM habit_completions WHERE habit_id=? AND day=?', id, day); if (exists) await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=? AND day=?', id, day); else await tx.runAsync('INSERT INTO habit_completions VALUES (?,?,?,?)', uid(), id, day, new Date().toISOString()); }, { habitId: id, day }); }); },
-  setHabitCompletion: async (id: string, day: string, completed: boolean) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { await withHistory(tx, dayKey(), async () => { if (completed) await tx.runAsync('INSERT OR IGNORE INTO habit_completions VALUES (?,?,?,?)', uid(), id, day, new Date().toISOString()); else await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=? AND day=?', id, day); }, { habitId: id, day }); }); },
+  toggleHabit: async (id: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, () => withHistory(tx, dayKey(), async () => { const exists = await tx.getFirstAsync('SELECT id FROM habit_completions WHERE habit_id=? AND day=?', id, day); if (exists) await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=? AND day=?', id, day); else await tx.runAsync('INSERT INTO habit_completions VALUES (?,?,?,?)', uid(), id, day, new Date().toISOString()); }, { habitId: id, day })); }); },
+  setHabitCompletion: async (id: string, day: string, completed: boolean) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, () => withHistory(tx, dayKey(), async () => { if (completed) await tx.runAsync('INSERT OR IGNORE INTO habit_completions VALUES (?,?,?,?)', uid(), id, day, new Date().toISOString()); else await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=? AND day=?', id, day); }, { habitId: id, day })); }); },
   missions: () => all<Mission>('missions', 'ORDER BY created_at DESC'),
   manual: () => all<MissionCompletion>('mission_completions'),
   saveMission: (m: Mission) => put('missions', m),
-  toggleMission: async (id: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { const exists = await tx.getFirstAsync('SELECT id FROM mission_completions WHERE mission_id=? AND day=?', id, day); if (exists) await tx.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day=?', id, day); else await tx.runAsync('INSERT INTO mission_completions VALUES (?,?,?)', uid(), id, day); }); },
-  setMissionCompletion: async (id: string, day: string, completed: boolean) => { const d = await db(); if (completed) await d.runAsync('INSERT OR IGNORE INTO mission_completions VALUES (?,?,?)', uid(), id, day); else await d.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day=?', id, day); },
-  setWeeklyMissionCompletion: async (id: string, week: string, completed: boolean) => { const d = await db(); if (completed) await d.runAsync('INSERT OR IGNORE INTO mission_completions VALUES (?,?,?)', uid(), id, week); else await d.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day BETWEEN ? AND ?', id, week, addDays(week, 6)); },
+  toggleMission: async (id: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { await withUserRequestedDeletion(tx, async () => { const exists = await tx.getFirstAsync('SELECT id FROM mission_completions WHERE mission_id=? AND day=?', id, day); if (exists) await tx.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day=?', id, day); else await tx.runAsync('INSERT INTO mission_completions VALUES (?,?,?)', uid(), id, day); }); }); },
+  setMissionCompletion: async (id: string, day: string, completed: boolean) => { const d = await db(); if (completed) await d.runAsync('INSERT OR IGNORE INTO mission_completions VALUES (?,?,?)', uid(), id, day); else await d.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => { await tx.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day=?', id, day); })); },
+  setWeeklyMissionCompletion: async (id: string, week: string, completed: boolean) => { const d = await db(); if (completed) await d.runAsync('INSERT OR IGNORE INTO mission_completions VALUES (?,?,?)', uid(), id, week); else await d.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => { await tx.runAsync('DELETE FROM mission_completions WHERE mission_id=? AND day BETWEEN ? AND ?', id, week, addDays(week, 6)); })); },
   weights: () => all<WeightEntry>('weights', 'ORDER BY day DESC, created_at DESC'),
   /** Low-level weigh-in write; refuses anything except today's row (see core/weightPolicy). Prefer `saveTodayWeight`. */
   saveWeight: async (w: WeightEntry) => {
@@ -435,7 +452,10 @@ export const repo = {
         workout.running_since_ms ?? null, workout.paused_since_ms ?? null, Math.max(0, Math.floor(workout.paused_seconds ?? 0)), workout.finished_at_ms ?? null, workout.id, workout.owner_id);
       const retainedLinks = new Set(exercises.map(item => item.link.id));
       const oldLinks = await tx.getAllAsync<{ id: string }>('SELECT id FROM workout_exercises WHERE workout_id=?', workout.id);
-      for (const link of oldLinks) if (!retainedLinks.has(link.id)) await tx.runAsync('DELETE FROM workout_exercises WHERE id=?', link.id);
+      for (const link of oldLinks) if (!retainedLinks.has(link.id)) {
+        await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id=?', link.id);
+        await tx.runAsync('DELETE FROM workout_exercises WHERE id=?', link.id);
+      }
       for (const item of exercises) {
         if (item.link.workout_id !== workout.id) throw Error('Invalid workout exercise reference.');
         await tx.runAsync(`INSERT INTO workout_exercises (id,workout_id,exercise_id,position) VALUES (?,?,?,?)
@@ -457,21 +477,24 @@ export const repo = {
     await d.withExclusiveTransactionAsync(async tx => {
       const row = await tx.getFirstAsync<{ session_status: string; completed: number }>('SELECT session_status,completed FROM workouts WHERE id=? AND owner_id=?', workoutId, ownerId);
       if (!row || row.completed || (row.session_status !== 'running' && row.session_status !== 'paused')) throw Error('Only this account’s unfinished workout can be discarded.');
-      // Child rows are removed explicitly: transaction connections do not enforce cascades.
-      await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id=?)', workoutId);
-      await tx.runAsync('DELETE FROM workout_exercises WHERE workout_id=?', workoutId);
-      await tx.runAsync('DELETE FROM workouts WHERE id=? AND owner_id=?', workoutId, ownerId);
+      await withUserRequestedDeletion(tx, async () => {
+        // Child rows are removed explicitly: transaction connections do not enforce cascades.
+        await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id=?)', workoutId);
+        await tx.runAsync('DELETE FROM workout_exercises WHERE workout_id=?', workoutId);
+        await tx.runAsync('DELETE FROM workouts WHERE id=? AND owner_id=?', workoutId, ownerId);
+      });
     });
   },
   saveWorkout: (w: Workout) => put('workouts', w),
-  saveWorkoutBundle: async (w: Workout, exercises: { link: WorkoutExercise; sets: WorkoutSet[] }[]) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => {
+  saveWorkoutBundle: async (w: Workout, exercises: { link: WorkoutExercise; sets: WorkoutSet[] }[]) => { const d = await db(); await d.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
     const state = w.session_status ?? (w.completed ? 'completed' : 'draft');
     await tx.runAsync(`INSERT INTO workouts (id,owner_id,name,day,started_at,duration_min,notes,completed,created_at,session_status,elapsed_seconds,running_since_ms,paused_since_ms,paused_seconds,finished_at_ms)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,day=excluded.day,started_at=excluded.started_at,duration_min=excluded.duration_min,notes=excluded.notes,completed=excluded.completed,session_status=excluded.session_status,elapsed_seconds=excluded.elapsed_seconds,running_since_ms=excluded.running_since_ms,paused_since_ms=excluded.paused_since_ms,paused_seconds=excluded.paused_seconds,finished_at_ms=excluded.finished_at_ms`,
       w.id,w.owner_id,w.name,w.day,w.started_at,w.duration_min,w.notes,w.completed,w.created_at,state,Math.max(0,Math.floor(w.elapsed_seconds ?? Math.max(0, w.duration_min ?? 0) * 60)),w.running_since_ms ?? null,w.paused_since_ms ?? null,Math.max(0,Math.floor(w.paused_seconds ?? 0)),w.finished_at_ms ?? null);
+    await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id=?)', w.id);
     await tx.runAsync('DELETE FROM workout_exercises WHERE workout_id=?',w.id);
     for (const item of exercises) { await tx.runAsync('INSERT INTO workout_exercises VALUES (?,?,?,?)',item.link.id,item.link.workout_id,item.link.exercise_id,item.link.position); for (const s of item.sets) await tx.runAsync('INSERT INTO workout_sets (id,workout_exercise_id,set_number,reps,weight_kg,duration_sec,note,completed) VALUES (?,?,?,?,?,?,?,?)',s.id,s.workout_exercise_id,s.set_number,s.reps,s.weight_kg,s.duration_sec,s.note,s.completed); }
-  }); },
+  })); },
   saveWorkoutExercise: (e: WorkoutExercise) => put('workout_exercises', e),
   saveSet: (s: WorkoutSet) => put('workout_sets', s),
   routines: () => all<Routine>('routines', 'ORDER BY created_at DESC'),
@@ -494,16 +517,33 @@ export const repo = {
     await d.withExclusiveTransactionAsync(async tx => {
       for (const [key, value] of Object.entries(change.preferences ?? {})) await tx.runAsync('INSERT OR REPLACE INTO preferences VALUES (?,?)', key, value);
       if (change.rest) {
-        const x = await tx.getFirstAsync('SELECT day FROM rest_days WHERE owner_id=? AND day=?', owner, change.rest.day);
-        if (change.rest.on && !x) await tx.runAsync('INSERT INTO rest_days VALUES (?,?)', owner, change.rest.day);
-        if (!change.rest.on && x) await tx.runAsync('DELETE FROM rest_days WHERE owner_id=? AND day=?', owner, change.rest.day);
+        const rest = change.rest;
+        const x = await tx.getFirstAsync('SELECT day FROM rest_days WHERE owner_id=? AND day=?', owner, rest.day);
+        if (rest.on && !x) await tx.runAsync('INSERT INTO rest_days VALUES (?,?)', owner, rest.day);
+        if (!rest.on && x) await withUserRequestedDeletion(tx, () => tx.runAsync('DELETE FROM rest_days WHERE owner_id=? AND day=?', owner, rest.day).then(() => undefined));
       }
     });
   },
-  toggleRest: async (owner: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx=>{const x=await tx.getFirstAsync('SELECT day FROM rest_days WHERE owner_id=? AND day=?',owner,day);if(x)await tx.runAsync('DELETE FROM rest_days WHERE owner_id=? AND day=?',owner,day);else await tx.runAsync('INSERT INTO rest_days VALUES (?,?)',owner,day);}); },
+  toggleRest: async (owner: string, day: string) => { const d = await db(); await d.withExclusiveTransactionAsync(tx=>withUserRequestedDeletion(tx, async ()=>{const x=await tx.getFirstAsync('SELECT day FROM rest_days WHERE owner_id=? AND day=?',owner,day);if(x)await tx.runAsync('DELETE FROM rest_days WHERE owner_id=? AND day=?',owner,day);else await tx.runAsync('INSERT INTO rest_days VALUES (?,?)',owner,day);})); },
   favorites: () => all<Favorite>('favorites'),
-  toggleFavorite: async (owner: string, card: string) => { const d = await db(); await d.withExclusiveTransactionAsync(async tx=>{const x=await tx.getFirstAsync('SELECT card_id FROM favorites WHERE owner_id=? AND card_id=?',owner,card);if(x)await tx.runAsync('DELETE FROM favorites WHERE owner_id=? AND card_id=?',owner,card);else await tx.runAsync('INSERT INTO favorites VALUES (?,?)',card,owner);}); },
+  toggleFavorite: async (owner: string, card: string) => { const d = await db(); await d.withExclusiveTransactionAsync(tx=>withUserRequestedDeletion(tx, async ()=>{const x=await tx.getFirstAsync('SELECT card_id FROM favorites WHERE owner_id=? AND card_id=?',owner,card);if(x)await tx.runAsync('DELETE FROM favorites WHERE owner_id=? AND card_id=?',owner,card);else await tx.runAsync('INSERT INTO favorites VALUES (?,?)',card,owner);})); },
   preferences: () => all<Preference>('preferences'),
   setPreference: async (key: string, value: string) => (await db()).runAsync('INSERT OR REPLACE INTO preferences VALUES (?,?)', key, value),
-  clear: async () => { const d = await db(); await d.withExclusiveTransactionAsync(async tx => { for (const t of ['profile', 'preferences', 'notification_schedules']) await tx.runAsync(`DELETE FROM ${t}`); await tx.runAsync('DELETE FROM exercises WHERE custom=1'); }); },
+  // The writer runs with foreign keys OFF, so every account table is deleted explicitly.
+  clear: async (expectedAccount = getLocalAccount()) => {
+    const assertAccount = () => { if (!expectedAccount || getLocalAccount() !== expectedAccount) throw Error('Account changed before local reset'); };
+    assertAccount();
+    const d = await db();
+    assertAccount();
+    localDataEpoch++;
+    await d.withExclusiveTransactionAsync(async tx => {
+      assertAccount();
+      // Suppress every sync trigger, including the final custom-exercise delete. Keep backup
+      // paused after reset; a later explicit opt-in may restore the existing cloud copy.
+      await tx.runAsync("UPDATE sync_control SET choice='local' WHERE id=1");
+      for (const t of accountDataTables) await tx.runAsync(`DELETE FROM ${t}`);
+      await tx.runAsync('DELETE FROM exercises WHERE custom=1');
+      assertAccount();
+    });
+  },
 };

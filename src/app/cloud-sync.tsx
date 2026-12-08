@@ -2,7 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Page, confirm, message, styles } from '../ui/components';
-import { repo } from '../data/db';
+import { getLocalAccount, repo } from '../data/db';
 import { clearAccountReminders } from '../services/reminders';
 import { Text } from '../ui/LocalizedText';
 import { useApp } from '../state/app';
@@ -10,6 +10,7 @@ import { useSync } from '../state/sync';
 import { adoptGuestData, ensureNoPendingBeforeLocalDelete, localRecordCount } from '../data/syncLocal';
 import { interstitialManager } from '../services/adMob';
 import { privacyOptionsAvailable } from '../services/interstitialManager';
+import { invalidateWidgetAccount } from '../widgets/publisher';
 
 export default function CloudSync() {
   const sync = useSync();
@@ -24,8 +25,17 @@ export default function CloudSync() {
     ]);
   }
   function clearLocal() {
+    const account = getLocalAccount();
+    if (!account) return;
     confirm('Delete this account’s local data?', async () => {
-      try { await ensureNoPendingBeforeLocalDelete(); await clearAccountReminders(); await repo.clear(); await refresh(); router.replace('/onboarding'); }
+      try {
+        await ensureNoPendingBeforeLocalDelete(account);
+        await invalidateWidgetAccount(account);
+        await clearAccountReminders(() => repo.clear(account), account);
+        if (getLocalAccount() !== account) return;
+        await refresh();
+        if (getLocalAccount() === account) router.replace('/onboarding');
+      }
       catch (error) { message(error); }
     }, 'This permanently removes this account’s fitness profile and history from this device. It does not delete cloud records, your sign-in account, or cancel a subscription. Guest and other signed-in accounts’ local files remain.', 'Delete local data');
   }

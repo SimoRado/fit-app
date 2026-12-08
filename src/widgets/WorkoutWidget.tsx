@@ -1,6 +1,7 @@
 import { AccessoryWidgetBackground, Capsule, Gauge, HStack, Image, Rectangle, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import { accessibilityHidden, accessibilityLabel, aspectRatio, background, clipped, containerBackground, font, foregroundStyle, frame, gaugeStyle, kerning, layoutPriority, lineLimit, minimumScaleFactor, multilineTextAlignment, padding, privacySensitive, resizable, shapes, strokeBorder, widgetURL } from '@expo/ui/swift-ui/modifiers';
-import { createWidget, type WidgetEnvironment } from 'expo-widgets';
+import { type WidgetEnvironment } from 'expo-widgets';
+import { defineWidget } from './registration';
 import { PlatformColor } from 'react-native';
 import type { WorkoutSnapshot } from './model';
 import type { WorkoutWeekDay } from './workoutDesign';
@@ -33,13 +34,13 @@ const WorkoutView = (props: WorkoutSnapshot, environment: WidgetEnvironment) => 
   // System-rendered (vibrant): semantic colours, no artwork, no Start button. Names only when the
   // user allowed them, marked privacy-sensitive for a locked iPhone.
   if (family === 'accessoryInline') {
-    return <HStack modifiers={[widgetURL(url), accessibilityLabel(label), containerBackground('#00000000', 'widget')]}>
+    return <HStack modifiers={[widgetURL(url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget')]}>
       <Image systemName="dumbbell.fill"/>
       <Text modifiers={[privacySensitive()]}>{ready ? props.lockTitle : props.title}</Text>
     </HStack>;
   }
   if (family === 'accessoryCircular') {
-    return <ZStack modifiers={[widgetURL(url), accessibilityLabel(label), containerBackground('#00000000', 'widget')]}>
+    return <ZStack modifiers={[widgetURL(url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget')]}>
       <AccessoryWidgetBackground/>
       <Gauge value={ready ? props.weekRatio : 0} modifiers={[gaugeStyle('circularCapacity'), privacySensitive()]}
         currentValueLabel={<VStack spacing={0}>
@@ -51,7 +52,7 @@ const WorkoutView = (props: WorkoutSnapshot, environment: WidgetEnvironment) => 
     </ZStack>;
   }
   if (family === 'accessoryRectangular') {
-    return <VStack spacing={1} alignment={edge} modifiers={[widgetURL(url), accessibilityLabel(label), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'trailing' : 'leading' })]}>
+    return <VStack spacing={1} alignment={edge} modifiers={[widgetURL(url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'trailing' : 'leading' })]}>
       <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle({ type: 'hierarchical', style: 'secondary' }), lineLimit(1)]}>{props.status && ready && props.phase !== 'planned' ? props.status : props.today}</Text>
       <Text modifiers={[font({ size: 16, weight: 'bold' }), lineLimit(1), minimumScaleFactor(0.7), privacySensitive()]}>{ready ? props.lockTitle : notice}</Text>
       {ready && !!props.lockLine && <Text modifiers={[font({ size: 12, weight: 'medium' }), foregroundStyle({ type: 'hierarchical', style: 'secondary' }), lineLimit(1), minimumScaleFactor(0.75), privacySensitive()]}>{props.lockLine}</Text>}
@@ -208,7 +209,7 @@ const WorkoutView = (props: WorkoutSnapshot, environment: WidgetEnvironment) => 
   </ZStack>;
 };
 
-export default createWidget('CubyfitWorkout', WorkoutView, {
+export default defineWidget('CubyfitWorkout', WorkoutView, {
   state: 'unavailable', day: '', dayLabel: '', title: 'Workout', message: 'Open Cubyfit to see today', refreshMessage: 'Open Cubyfit to refresh', accessibility: 'Cubyfit Workout',
   theme: initialWidgetTheme, rtl: false, url: 'betterday:///workouts',
   phase: 'none', name: '', status: '', count: '', exercises: [], detail: '', action: '',

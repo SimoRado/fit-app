@@ -4,7 +4,7 @@ import { createSign, generateKeyPairSync } from 'node:crypto';
 import { convexTest } from 'convex-test';
 import schema from '../convex/schema';
 import { api, internal } from '../convex/_generated/api';
-import { deleteClerkUser, deleteRevenueCatCustomer, exchangeAppleCode, providerSubject, recentFactor, revokeAppleToken, secureAppleNonce, verifyAppleIdentityToken } from '../convex/accountDeletionActions';
+import { classifyDeletionFailure, deleteClerkUser, deleteRevenueCatCustomer, exchangeAppleCode, providerFetch, providerSubject, recentFactor, revokeAppleToken, secureAppleNonce, verifyAppleIdentityToken } from '../convex/accountDeletionActions';
 import { adultAgreement } from './eligibilityFixture';
 
 const modules = import.meta.glob('../convex/**/*.{ts,js}');
@@ -18,19 +18,37 @@ describe('account deletion authorization and cleanup', () => {
     await expect(t.action(api.accountDeletionActions.prepare, { confirmation: 'NO', sessionToken: '', receipt })).rejects.toThrow('Deletion confirmation required');
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
+  it('limits repeated provider-backed deletion actions per owner', async () => {
+    const t = convexTest(schema, modules);
+    const results = [];
+    for (let index = 0; index < 5; index++) results.push(await t.mutation(internal.accountDeletion.takeActionRateToken, { owner: 'owner-a' }));
+    expect(results.every(result => result.allowed)).toBe(true);
+    const limited = await t.mutation(internal.accountDeletion.takeActionRateToken, { owner: 'owner-a' });
+    expect(limited.allowed).toBe(false);
+    expect(limited.retryAfterMs).toBeGreaterThan(0);
+    expect(limited.retryAfterMs).toBeLessThanOrEqual(12_000);
+    expect(await t.run(async ctx => ctx.db.query('securityRateLimits').withIndex('by_owner', q => q.eq('owner', 'owner-a')).collect())).toHaveLength(1);
+  });
   it('blocks stale clients immediately, deletes only the target owner, and deduplicates requests', async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
     const alice = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     const bob = t.withIdentity({ subject: 'user_B', issuer: 'https://clerk.example' });
-    await alice.mutation(api.eligibility.accept, adultAgreement());
-    await bob.mutation(api.eligibility.accept, adultAgreement());
-    await alice.mutation(api.weights.save, entry);
-    await bob.mutation(api.weights.save, entry);
-    const owner = await t.run(async ctx => (await ctx.db.query('weights').first())!.owner);
+    await alice.mutation(api.eligibility.accept, adultAgreement('1990-01-01'));
+    await bob.mutation(api.eligibility.accept, adultAgreement('1995-01-01'));
+    const owners = await t.run(async ctx => {
+      const rows = await ctx.db.query('eligibility').collect();
+      return { alice: rows.find(row => row.birthDate === '1990-01-01')!.owner, bob: rows.find(row => row.birthDate === '1995-01-01')!.owner };
+    });
+    const owner = owners.alice;
     await t.run(async ctx => {
+      await ctx.db.insert('weights', { ...entry, owner: owners.alice, updatedAt: Date.now() });
+      await ctx.db.insert('weights', { ...entry, owner: owners.bob, updatedAt: Date.now() });
       await ctx.db.insert('syncRecords', { owner, kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), revision: 1, deleted: false, updatedAt: Date.now() });
       await ctx.db.insert('syncOperations', { owner, operationId: 'f'.repeat(32), kind: 'weights', clientId: entry.clientId, revision: 1 });
+      await ctx.db.insert('syncState', { owner, initialized: true, liveRecords: 1, liveBytes: JSON.stringify(entry).length, sequence: 0, rateTokens: 10, rateUpdatedAt: Date.now() });
+      await ctx.db.insert('securityRateLimits', { owner, bucket: 'account_deletion', tokens: 4, updatedAt: Date.now() });
+      await ctx.db.insert('appleDeletionChallenges', { owner, clerkUserId: 'user_A', receipt, appleSubject: 'apple-subject', nonceHash: 'a'.repeat(43), expiresAt: Date.now() + 10_000, createdAt: Date.now() });
     });
     const started = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt, appleRevocation: 'not_applicable' });
     const repeated = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt: 'b'.repeat(72), appleRevocation: 'not_applicable' });
@@ -40,36 +58,170 @@ describe('account deletion authorization and cleanup', () => {
     await expect(alice.query(api.eligibility.current, {})).rejects.toThrow('Account deletion in progress');
     expect(await alice.query(api.accountDeletion.current, {})).toEqual(started);
     await expect(alice.mutation(api.weights.save, { ...entry, kg: 90 })).rejects.toThrow('Account deletion in progress');
-    await expect(alice.mutation(api.sync.apply, { kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), expectedRevision: 1, operationId: 'e'.repeat(32) })).rejects.toThrow('Account deletion in progress');
+    await expect(alice.mutation(api.sync.apply, { kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), expectedRevision: 1, operationId: 'e'.repeat(32), expectedSubject: 'user_A' })).rejects.toThrow('Account deletion in progress');
     expect(await bob.query(api.weights.history, {})).toHaveLength(1);
     const jobId = await t.run(async ctx => (await ctx.db.query('deletionJobs').withIndex('by_owner', q => q.eq('owner', owner)).first())!._id);
-    while (await t.mutation(internal.accountDeletion.cleanBatch, { jobId })) { /* bounded batches */ }
+    let job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    while (job.stage === 'cloud_pending') {
+      const generation = job.generation ?? 0, leaseToken = `test-lease-${generation}`;
+      expect(await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken })).toBeTruthy();
+      await t.mutation(internal.accountDeletion.cleanBatch, { jobId, generation, leaseToken });
+      job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    }
     expect(await t.run(async ctx => ctx.db.query('weights').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
+    expect(await t.run(async ctx => ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
+    expect(await t.run(async ctx => ctx.db.query('securityRateLimits').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
+    expect(await t.run(async ctx => ctx.db.query('appleDeletionChallenges').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await bob.query(api.weights.history, {})).toHaveLength(1);
     expect((await alice.query(api.accountDeletion.status, { receipt }))?.stage).toBe('revenuecat_pending');
     expect(await alice.query(api.accountDeletion.status, { receipt: 'x'.repeat(72) })).toBeNull();
     expect(await bob.query(api.accountDeletion.status, { receipt })).toBeNull();
     expect(await t.query(api.accountDeletion.status, { receipt })).toBeNull();
     expect(await t.query(api.accountDeletion.current, {})).toBeNull();
-    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toBeNull();
-    expect(await t.query(api.accountDeletion.completionStatus, { receipt: 'not-a-receipt' })).toBeNull();
-    await t.mutation(internal.accountDeletion.fail, { jobId, retryStage: 'revenuecat_pending', errorCategory: 'revenuecat_rate_limit' });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'pending' });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt: 'not-a-receipt' })).toEqual({ status: 'unknown' });
+    let generation = job.generation ?? 0, leaseToken = 'revenuecat-test-lease';
+    expect(await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken })).toBeTruthy();
+    await t.mutation(internal.accountDeletion.fail, { jobId, generation, leaseToken, retryStage: 'revenuecat_pending', errorCategory: 'revenuecat_rate_limit', retryable: true, retryAfterMs: 0 });
     expect((await alice.query(api.accountDeletion.status, { receipt }))?.stage).toBe('retry_required');
-    await t.mutation(internal.accountDeletion.resume, { jobId });
+    job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    await t.mutation(internal.accountDeletion.resume, { jobId, generation: job.generation! });
     expect((await alice.query(api.accountDeletion.status, { receipt }))?.stage).toBe('revenuecat_pending');
-    await t.mutation(internal.accountDeletion.advance, { jobId, from: 'revenuecat_pending', to: 'clerk_pending' });
-    await t.mutation(internal.accountDeletion.complete, { jobId });
+    job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    generation = job.generation!; leaseToken = 'advance-test-lease';
+    await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken });
+    await t.mutation(internal.accountDeletion.advance, { jobId, generation, leaseToken, from: 'revenuecat_pending', to: 'clerk_pending' });
+    job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    generation = job.generation!; leaseToken = 'complete-test-lease';
+    await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken });
+    await t.mutation(internal.accountDeletion.complete, { jobId, generation, leaseToken });
     expect((await alice.query(api.accountDeletion.status, { receipt }))?.stage).toBe('completed');
-    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ completed: true });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'completed' });
+    const evidence = await t.run(async ctx => ctx.db.query('deletionReceiptEvidence').collect().then(rows => rows[0]));
+    expect(evidence).toMatchObject({ receiptHash: expect.any(String), completedAt: expect.any(Number), expiresAt: expect.any(Number) });
+    await t.run(async ctx => { await ctx.db.delete(jobId); await ctx.db.patch(evidence!._id, { expiresAt: Date.now() - 1 }); });
+    await t.mutation(internal.accountDeletion.expireReceiptEvidence, { receiptHash: evidence!.receiptHash });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'unknown' });
   });
   it('requires fresh factor evidence', () => {
     expect(recentFactor([0, -1])).toBe(true);
     expect(recentFactor([10, -1])).toBe(false);
     expect(recentFactor([99, 0])).toBe(true);
     expect(recentFactor('0')).toBe(false);
+  });
+  it('uniquely binds receipts across owners and safely returns the canonical receipt after concurrent lost responses', async () => {
+    const t = convexTest(schema, modules);
+    const [left, right] = await Promise.all([
+      t.mutation(internal.accountDeletion.begin, { owner: 'owner-a', clerkUserId: 'user_A', receipt: 'a'.repeat(72), appleRevocation: 'not_applicable' }),
+      t.mutation(internal.accountDeletion.begin, { owner: 'owner-a', clerkUserId: 'user_A', receipt: 'b'.repeat(72), appleRevocation: 'not_applicable' }),
+    ]);
+    expect(left.receipt).toBe(right.receipt);
+    await expect(t.mutation(internal.accountDeletion.begin, { owner: 'owner-b', clerkUserId: 'user_B', receipt: left.receipt, appleRevocation: 'not_applicable' })).rejects.toThrow('Deletion receipt already used');
+    const publicResult = await t.query(api.accountDeletion.completionStatus, { receipt: left.receipt });
+    expect(publicResult).toEqual({ status: 'pending' });
+    expect(JSON.stringify(publicResult)).not.toMatch(/user_A|owner-a|email|fitness/i);
+    expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toHaveLength(1);
+    const jobId = await t.run(async ctx => (await ctx.db.query('deletionJobs').first())!._id);
+    await t.run(async ctx => { await ctx.db.delete(jobId); });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt: left.receipt })).toEqual({ status: 'unknown' });
+    await expect(t.mutation(internal.accountDeletion.begin, { owner: 'owner-c', clerkUserId: 'user_C', receipt: left.receipt, appleRevocation: 'not_applicable' })).rejects.toThrow('Deletion receipt already used');
+  });
+  it('does not treat a pre-existing duplicate legacy receipt as proof of completion', async () => {
+    const t = convexTest(schema, modules);
+    const receipt = 'c'.repeat(72), now = Date.now();
+    await t.run(async ctx => {
+      await ctx.db.insert('deletionJobs', { owner: 'owner-a', clerkUserId: 'user_A', receipt, stage: 'completed', attempts: 0, createdAt: now, updatedAt: now, completedAt: now });
+      await ctx.db.insert('deletionJobs', { owner: 'owner-b', clerkUserId: 'user_B', receipt, stage: 'cloud_pending', attempts: 0, createdAt: now, updatedAt: now });
+    });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'unknown' });
+  });
+  it('allows account deletion to start when ordinary sync storage, receipt and rate limits are exhausted', async () => {
+    const t = convexTest(schema, modules), owner = 'clerk-issuer|user_A', now = Date.now();
+    await t.run(async ctx => {
+      await ctx.db.insert('syncState', { owner, initialized: true, liveRecords: 100_000, liveBytes: 100 * 1024 * 1024, operationCount: 500_000, sequence: 500_000, rateTokens: 0, rateUpdatedAt: now });
+      await ctx.db.insert('securityRateLimits', { owner, bucket: 'sync_apply', tokens: 0, updatedAt: now });
+    });
+    const job = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt: 'd'.repeat(72), appleRevocation: 'not_applicable' });
+    expect(job.stage).toBe('cloud_pending');
+    expect(await t.run(async ctx => ctx.db.query('deletionJobs').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toHaveLength(1);
+  });
+  it('classifies permanent configuration and authorization errors separately from retryable provider failures', async () => {
+    expect(classifyDeletionFailure(Error('revenuecat_project_mismatch'))).toMatchObject({ category: 'revenuecat_project_mismatch', retryable: false });
+    expect(classifyDeletionFailure(Error('revenuecat_shared_customer'))).toMatchObject({ category: 'revenuecat_shared_customer', retryable: false });
+    expect(classifyDeletionFailure(Error('revenuecat_permissions'))).toMatchObject({ category: 'revenuecat_permissions', retryable: false });
+    expect(classifyDeletionFailure(Error('revenuecat_rate_limit'))).toMatchObject({ category: 'revenuecat_rate_limit', retryable: true });
+    expect(classifyDeletionFailure(Error('clerk_unavailable'))).toMatchObject({ category: 'clerk_unavailable', retryable: true });
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: { get: (name: string) => name === 'retry-after' ? '90' : null } })));
+    let caught: unknown;
+    try { await deleteRevenueCatCustomer('user_A'); } catch (cause) { caught = cause; }
+    expect(classifyDeletionFailure(caught)).toMatchObject({ category: 'revenuecat_rate_limit', retryable: true, retryAfterMs: 90_000 });
+  });
+  it('uses one effective worker lease, ignores stale workers, bounds automatic retries, and permits internal recovery', async () => {
+    const t = convexTest(schema, modules);
+    const jobId = await t.run(async ctx => ctx.db.insert('deletionJobs', { owner: 'owner-a', clerkUserId: 'user_A', receipt, receiptHash: 'c'.repeat(64), stage: 'revenuecat_pending', attempts: 0, generation: 0, createdAt: Date.now(), updatedAt: Date.now() }));
+    const claims = await Promise.all([
+      t.mutation(internal.accountDeletion.claim, { jobId, generation: 0, leaseToken: 'worker-one' }),
+      t.mutation(internal.accountDeletion.claim, { jobId, generation: 0, leaseToken: 'worker-two' }),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const activeToken = claims[0] ? 'worker-one' : 'worker-two';
+    expect(await t.mutation(internal.accountDeletion.advance, { jobId, generation: 0, leaseToken: activeToken, from: 'revenuecat_pending', to: 'clerk_pending' })).toBe(true);
+    expect(await t.mutation(internal.accountDeletion.fail, { jobId, generation: 0, leaseToken: activeToken, retryStage: 'revenuecat_pending', errorCategory: 'revenuecat_unavailable', retryable: true })).toBe(false);
+    expect(await t.mutation(internal.accountDeletion.recoverWorker, { jobId, generation: 0, leaseToken: activeToken })).toBe(false);
+
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      let job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+      if (job.stage === 'retry_required') {
+        await t.mutation(internal.accountDeletion.resume, { jobId, generation: job.generation! });
+        job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+      }
+      const generation = job.generation ?? 0, leaseToken = `retry-${attempt}`;
+      await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken });
+      await t.mutation(internal.accountDeletion.fail, { jobId, generation, leaseToken, retryStage: job.stage as 'revenuecat_pending', errorCategory: 'revenuecat_unavailable', retryable: true, retryAfterMs: 0 });
+      const failed = await t.run(async ctx => (await ctx.db.get(jobId))!);
+      expect(failed.attempts).toBe(attempt);
+      expect(failed.stage).toBe(attempt <= 5 ? 'retry_required' : 'needs_support');
+      if (attempt <= 5) expect(failed.nextAttemptAt).toBeGreaterThan(failed.updatedAt);
+    }
+    let job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    const supportJobs = await t.query(internal.accountDeletion.operatorNeedsSupport, { paginationOpts: { numItems: 100, cursor: null } });
+    expect(supportJobs.page).toHaveLength(1);
+    const recovered = await t.mutation(internal.accountDeletion.operatorRecover, { jobId, expectedGeneration: job.generation! });
+    job = await t.run(async ctx => (await ctx.db.get(jobId))!);
+    expect(recovered.scheduled).toBe(true);
+    expect(job).toMatchObject({ stage: 'clerk_pending', attempts: 0, operatorRecoveryCount: 1 });
+  });
+  it('puts permanent provider failures directly into support-required state', async () => {
+    const t = convexTest(schema, modules);
+    const jobId = await t.run(async ctx => ctx.db.insert('deletionJobs', { owner: 'owner-a', clerkUserId: 'user_A', receipt, stage: 'revenuecat_pending', attempts: 0, generation: 0, createdAt: Date.now(), updatedAt: Date.now() }));
+    await t.mutation(internal.accountDeletion.claim, { jobId, generation: 0, leaseToken: 'permanent-worker' });
+    await t.mutation(internal.accountDeletion.fail, { jobId, generation: 0, leaseToken: 'permanent-worker', retryStage: 'revenuecat_pending', errorCategory: 'revenuecat_shared_customer', retryable: false });
+    expect(await t.run(async ctx => ctx.db.get(jobId))).toMatchObject({ stage: 'needs_support', attempts: 1, errorCategory: 'revenuecat_shared_customer' });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'pending' });
+  });
+  it('counts repeated worker interruptions toward the support-required ceiling', async () => {
+    const t = convexTest(schema, modules);
+    const jobId = await t.run(async ctx => ctx.db.insert('deletionJobs', { owner: 'owner-crash', clerkUserId: 'user_crash', receipt, stage: 'revenuecat_pending', attempts: 0, generation: 0, createdAt: Date.now(), updatedAt: Date.now() }));
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      let job = (await t.run(async ctx => ctx.db.get(jobId)))!;
+      if (job.stage === 'retry_required') {
+        await t.mutation(internal.accountDeletion.resume, { jobId, generation: job.generation! });
+        job = (await t.run(async ctx => ctx.db.get(jobId)))!;
+      }
+      const generation = job.generation ?? 0;
+      const leaseToken = `crashed-${attempt}`;
+      await t.mutation(internal.accountDeletion.claim, { jobId, generation, leaseToken });
+      await t.run(async ctx => ctx.db.patch(jobId, { leaseUntil: Date.now() - 1 }));
+      expect(await t.mutation(internal.accountDeletion.recoverWorker, { jobId, generation, leaseToken })).toBe(true);
+      const recovered = (await t.run(async ctx => ctx.db.get(jobId)))!;
+      expect(recovered.attempts).toBe(attempt);
+      expect(recovered.stage).toBe(attempt <= 5 ? 'retry_required' : 'needs_support');
+      expect(await t.mutation(internal.accountDeletion.recoverWorker, { jobId, generation, leaseToken })).toBe(false);
+    }
   });
 });
 
@@ -141,8 +293,67 @@ describe('Apple deletion revocation safeguards', () => {
 });
 
 describe('external deletion services with mocked APIs', () => {
+  it('bounds provider connection timeouts and classifies them as transient', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(Error('request aborted')), { once: true });
+    })));
+    await expect(providerFetch('https://provider.test', {}, 'revenuecat', 5)).rejects.toMatchObject({ deletionCategory: 'revenuecat_unavailable', retryable: true });
+  });
+  it('keeps the provider timeout active while reading a slow response body', async () => {
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const response = new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }), { status: 200 });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => stream?.error(Error('body aborted')), { once: true });
+      return response;
+    }));
+    await expect(providerFetch('https://provider.test', {}, 'clerk', 5)).rejects.toMatchObject({ deletionCategory: 'clerk_unavailable', retryable: true });
+  });
+  it.each(['', 'proj_other'])('rejects missing or mismatched independently verified project (%s) before requests', async expected => {
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret');
+    vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test');
+    vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', expected);
+    const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+    await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow(expected ? 'revenuecat_project_mismatch' : 'revenuecat_not_configured');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it.each([{}, null, { items: null }, { items: [{}] }, { items: [], next_page: 42 }])('rejects malformed customer lists instead of reporting absence: %j', async body => {
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => body })); vi.stubGlobal('fetch', fetcher);
+    await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('revenuecat_request_failed');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a list endpoint 404 rather than treating the customer as deleted', async () => {
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('revenuecat_request_failed');
+  });
+  it('rejects an aliases endpoint 404 for a search result', async () => {
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    const responses = [{ ok: true, status: 200, json: async () => ({ items: [{ id: 'customer_1' }] }) }, { ok: false, status: 404 }];
+    const fetcher = vi.fn(async () => responses.shift()); vi.stubGlobal('fetch', fetcher);
+    await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('revenuecat_request_failed');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it.each([{}, { items: [{ id: 7 }] }, { items: [{ id: 'user_A' }], next_page: '/next' }])('fails closed on malformed or incomplete aliases: %j', async aliases => {
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    const responses = [{ items: [{ id: 'customer_1' }] }, aliases];
+    const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => responses.shift() })); vi.stubGlobal('fetch', fetcher);
+    await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('next_page' in aliases ? 'revenuecat_ambiguous_customer' : 'revenuecat_request_failed');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it.each(['cloud_pending', 'revenuecat_pending', 'clerk_pending'] as const)('blocks scheduled %s work when the project pin mismatches', async stage => {
+    vi.useFakeTimers();
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_wrong'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+    const t = convexTest(schema, modules);
+    const jobId = await t.run(async ctx => ctx.db.insert('deletionJobs', { owner: 'owner-a', clerkUserId: 'user_A', receipt, stage, attempts: 0, createdAt: Date.now(), updatedAt: Date.now() }));
+    await t.action(internal.accountDeletionActions.processJob, { jobId, generation: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await t.run(async ctx => ctx.db.get(jobId))).toMatchObject({ stage: 'needs_support', retryStage: stage, errorCategory: 'revenuecat_project_mismatch' });
+    expect(await t.query(api.accountDeletion.completionStatus, { receipt })).toEqual({ status: 'pending' });
+  });
   it('deletes a matching RevenueCat customer and confirms the asynchronous removal', async () => {
-    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test');
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
     const responses = [
       { status: 200, body: { items: [{ id: 'customer_1' }], next_page: null } },
       { status: 200, body: { items: [{ id: 'user_A' }, { id: '$RCAnonymousID:abc' }], next_page: null } },
@@ -156,7 +367,7 @@ describe('external deletion services with mocked APIs', () => {
     expect(fetcher.mock.calls[2][1]).toMatchObject({ method: 'DELETE' });
   });
   it('refuses a shared aliased customer and retries pending or rate-limited deletions', async () => {
-    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test');
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
     const responses = [{ status: 200, body: { items: [{ id: 'customer_1' }] } }, { status: 200, body: { items: [{ id: 'user_A' }, { id: 'user_B' }] } }];
     vi.stubGlobal('fetch', vi.fn(async () => { const item = responses.shift()!; return { ok: true, status: item.status, json: async () => item.body }; }));
     await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('revenuecat_shared_customer');
@@ -164,7 +375,7 @@ describe('external deletion services with mocked APIs', () => {
     await expect(deleteRevenueCatCustomer('user_A')).rejects.toThrow('revenuecat_rate_limit');
   });
   it('accepts a missing RevenueCat customer and keeps a queued deletion pending', async () => {
-    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test');
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_test'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ items: [] }) })));
     await expect(deleteRevenueCatCustomer('user_A')).resolves.toBeUndefined();
     const responses = [
@@ -184,17 +395,27 @@ describe('external deletion services with mocked APIs', () => {
 });
 
 describe('account deletion configuration', () => {
+  it.each(['prepare', 'prepareAppleReverification', 'useManualAppleRevocationFallback'] as const)('rejects project mismatch during %s before provider requests or job creation', async action => {
+    vi.stubEnv('CLERK_FRONTEND_API_URL', 'https://clerk.example'); vi.stubEnv('CLERK_JWT_KEY', 'dummy'); vi.stubEnv('CLERK_SECRET_KEY', 'dummy');
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'dummy'); vi.stubEnv('REVENUECAT_PROJECT_ID', 'proj_wrong'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'proj_test');
+    const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+    const t = convexTest(schema, modules);
+    const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
+    await expect(owner.action(api.accountDeletionActions[action], { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Account deletion is not configured');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
+  });
   it('rejects an unauthenticated request before token verification', async () => {
     const t = convexTest(schema, modules);
     await expect(t.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Authentication required');
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('rejects an authenticated request with missing server settings without starting cleanup', async () => {
-    for (const key of ['CLERK_FRONTEND_API_URL', 'CLERK_JWT_KEY', 'CLERK_SECRET_KEY', 'REVENUECAT_SECRET_KEY', 'REVENUECAT_PROJECT_ID']) vi.stubEnv(key, '');
+    for (const key of ['CLERK_FRONTEND_API_URL', 'CLERK_JWT_KEY', 'CLERK_SECRET_KEY', 'REVENUECAT_SECRET_KEY', 'REVENUECAT_PROJECT_ID', 'REVENUECAT_EXPECTED_PROJECT_ID']) vi.stubEnv(key, '');
     vi.stubEnv('CLERK_FRONTEND_API_URL', 'https://clerk.example');
     const t = convexTest(schema, modules);
     const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
-    await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow(/Account deletion is not configured \(missing: CLERK_JWT_KEY, CLERK_SECRET_KEY, REVENUECAT_SECRET_KEY, REVENUECAT_PROJECT_ID\)/);
+    await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow(/Account deletion is not configured \(missing: CLERK_JWT_KEY, CLERK_SECRET_KEY, REVENUECAT_SECRET_KEY, REVENUECAT_PROJECT_ID, REVENUECAT_EXPECTED_PROJECT_ID\)/);
     expect(await t.run(async ctx => ctx.db.query('deletionJobs').collect())).toEqual([]);
   });
   it('treats an invalid fresh session token as failed reverification', async () => {
@@ -202,7 +423,7 @@ describe('account deletion configuration', () => {
     vi.stubEnv('CLERK_JWT_KEY', 'invalid-test-public-key');
     vi.stubEnv('CLERK_SECRET_KEY', 'test-secret');
     vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret');
-    vi.stubEnv('REVENUECAT_PROJECT_ID', 'test-project');
+    vi.stubEnv('REVENUECAT_PROJECT_ID', 'test-project'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'test-project');
     const t = convexTest(schema, modules);
     const owner = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     await expect(owner.action(api.accountDeletionActions.prepare, { confirmation: 'DELETE', sessionToken: 'invalid', receipt })).rejects.toThrow('Recent authentication required');
@@ -214,7 +435,7 @@ describe('account deletion configuration', () => {
     vi.stubEnv('CLERK_JWT_KEY', publicKey.export({ type: 'spki', format: 'pem' }).toString());
     vi.stubEnv('CLERK_SECRET_KEY', 'test-secret');
     vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret');
-    vi.stubEnv('REVENUECAT_PROJECT_ID', 'test-project');
+    vi.stubEnv('REVENUECAT_PROJECT_ID', 'test-project'); vi.stubEnv('REVENUECAT_EXPECTED_PROJECT_ID', 'test-project');
     const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const signed = (sub: string, fva: number[], expiresIn: number) => {
       const now = Math.floor(Date.now() / 1000);
@@ -230,8 +451,8 @@ describe('account deletion configuration', () => {
   });
   it('lists every missing server setting before any job can start', async () => {
     const { missingDeletionConfig } = await import('../convex/accountDeletionActions');
-    expect(missingDeletionConfig({ CLERK_FRONTEND_API_URL: 'https://x.clerk.accounts.dev' })).toEqual(['CLERK_JWT_KEY', 'CLERK_SECRET_KEY', 'REVENUECAT_SECRET_KEY', 'REVENUECAT_PROJECT_ID']);
-    expect(missingDeletionConfig({ CLERK_FRONTEND_API_URL: 'a', CLERK_JWT_KEY: 'b', CLERK_SECRET_KEY: 'c', REVENUECAT_SECRET_KEY: 'd', REVENUECAT_PROJECT_ID: ' ' })).toEqual(['REVENUECAT_PROJECT_ID']);
+    expect(missingDeletionConfig({ CLERK_FRONTEND_API_URL: 'https://x.clerk.accounts.dev' })).toEqual(['CLERK_JWT_KEY', 'CLERK_SECRET_KEY', 'REVENUECAT_SECRET_KEY', 'REVENUECAT_PROJECT_ID', 'REVENUECAT_EXPECTED_PROJECT_ID']);
+    expect(missingDeletionConfig({ CLERK_FRONTEND_API_URL: 'a', CLERK_JWT_KEY: 'b', CLERK_SECRET_KEY: 'c', REVENUECAT_SECRET_KEY: 'd', REVENUECAT_PROJECT_ID: ' ', REVENUECAT_EXPECTED_PROJECT_ID: 'project' })).toEqual(['REVENUECAT_PROJECT_ID']);
   });
 });
 

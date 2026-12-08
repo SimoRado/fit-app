@@ -133,6 +133,26 @@ describe('native widget snapshots', () => {
 });
 
 describe('widget publishing gate', () => {
+  it('clears cold-start snapshots without an active gate and preserves another selected account', async () => {
+    const updates: string[] = [];
+    const widget: TimelineWidgets['nutrition'] = { updateTimeline: () => undefined, updateSnapshot: props => updates.push((props as { state: string }).state) };
+    const widgets = { nutrition: widget, habits: widget, workout: widget, motivation: widget };
+    const controller = new WidgetTimelineController();
+    await controller.invalidate('account-a', widgets, 'account-a');
+    expect(updates).toEqual(['signedOut', 'signedOut', 'signedOut', 'signedOut']);
+    controller.activate('account-b', widgets);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await controller.invalidate('account-a', widgets, 'account-b');
+    expect(controller.gate.activeUser).toBe('account-b');
+    expect(updates).toHaveLength(8); // four from B activation, none from A cleanup
+  });
+
+  it('reports native neutralization failure instead of treating it as cleared', async () => {
+    const good: TimelineWidgets['nutrition'] = { updateTimeline: () => undefined, updateSnapshot: () => undefined };
+    const bad: TimelineWidgets['nutrition'] = { ...good, updateSnapshot: () => { throw Error('native failure'); } };
+    const controller = new WidgetTimelineController();
+    await expect(controller.invalidate('account-a', { nutrition: bad, habits: good, workout: good, motivation: good }, 'account-a')).rejects.toThrow('native failure');
+  });
   it('rejects a stale asynchronous read after switching accounts or deleting one', () => {
     const gate = new WidgetPublishGate();
     gate.activate('clerk-one');

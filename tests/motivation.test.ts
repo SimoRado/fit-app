@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { migrations } from '../src/data/schema';
 import { favoriteIds, loadDailyDeck, setFavorite } from '../src/data/motivation';
 import type { Queryable } from '../src/data/habitHistory';
@@ -8,6 +8,10 @@ import { catalogIds, inCategory, motivationCard, motivationCatalog, motivationCa
 import { FREE_DAILY, PRO_DAILY, SWIPE, clampIndex, deckShouldClaim, releaseVelocity, dailyAllowance, deckPreferenceKey, dragOffset, fitPhrase, parseDeck, resolveDeck, selectDailyIds, serializeDeck, stepIndex, swipeDecision, visibleIds, wrapPhrase } from '../src/core/motivationDeck';
 import { addDays } from '../src/core/date';
 import { kinds, syncRecordFields } from '../convex/syncContract';
+
+const accountDb = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('../src/data/db', () => ({ db: async () => accountDb.current }));
+import { motivationStore } from '../src/data/motivationStore';
 
 const library = catalogIds();
 
@@ -101,6 +105,28 @@ describe('daily deck selection', () => {
   });
   it('treats corrupt stored values as missing instead of crashing', () => {
     for (const bad of ['', 'nope', '{"v":2}', '{"v":1,"day":"17-11-2026","ids":[]}', '{"v":1,"day":"2026-11-17","ids":[1,2]}']) expect(parseDeck(bad)).toBeNull();
+  });
+});
+
+describe('paused backup favorite deletions', () => {
+  it('captures an explicit unsave only when the favorite had a synchronized revision', async () => {
+    const { db, q } = open();
+    db.exec("UPDATE sync_control SET choice='local' WHERE id=1");
+    db.prepare('INSERT INTO favorites(card_id,owner_id) VALUES (?,?)').run('card-1', 'p');
+    db.prepare('INSERT INTO sync_versions(kind,record_id,revision) VALUES (?,?,?)').run('favorites', 'p:card-1', 7);
+    accountDb.current = {
+      withExclusiveTransactionAsync: async (operation: (tx: Queryable) => Promise<unknown>) => {
+        db.exec('BEGIN IMMEDIATE');
+        try { await operation(q); db.exec('COMMIT'); }
+        catch (cause) { db.exec('ROLLBACK'); throw cause; }
+      },
+    };
+    try {
+      await motivationStore.setFavorite('p', 'card-1', false);
+      expect(db.prepare('SELECT operation_id FROM sync_delete_intents WHERE kind=? AND record_id=?').get('favorites', 'p:card-1')).toMatchObject({ operation_id: expect.stringMatching(/^[0-9a-f]{32}$/) });
+      expect(db.prepare('SELECT base_revision FROM sync_delete_intents WHERE kind=? AND record_id=?').get('favorites', 'p:card-1')).toEqual({ base_revision: 7 });
+      expect(db.prepare('SELECT card_id FROM favorites WHERE owner_id=?').get('p')).toBeUndefined();
+    } finally { accountDb.current = null; db.close(); }
   });
 });
 

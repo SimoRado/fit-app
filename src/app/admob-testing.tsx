@@ -41,7 +41,9 @@ export default function AdMobTestingScreen() {
     ready: subscription.ready,
     loading: subscription.loading,
     busy: subscription.busy,
-    activeEntitlementCount: Object.keys(subscription.info?.entitlements.active ?? {}).length,
+    isPremium: subscription.isPremium,
+    decision: subscription.decision,
+    refreshFailed: subscription.refreshFailed,
   });
   const diagnostics = interstitialManager.getDiagnostics();
   const tickNow = now || diagnostics.now;

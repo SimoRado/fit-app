@@ -25,6 +25,7 @@ import { ActionItem, CircleButton, EmptyAction, MenuItem, StatTrio, usePalette }
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
 import { interstitialManager } from '../services/adMob';
 import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt } from '../core/restTimer';
+import { consumeWorkoutLaunchIntent } from '../core/workoutLaunchIntent';
 
 const blankSet = (): DraftSet => ({ id: uid(), reps: '', weight: '', duration: '', note: '', completed: false });
 const emptyDraft = (): WorkoutDraft => ({ original: null, name: '', day: dayKey(), start: localTime(), duration: '', notes: '', completed: false, items: [], sessionStatus: 'draft', elapsedSeconds: 0, runningSinceMs: null, pausedSinceMs: null, pausedSeconds: 0, finishedAtMs: null });
@@ -102,7 +103,7 @@ function makeBundle(draft: WorkoutDraft, workout: Workout): WorkoutBundle['exerc
 }
 
 export default function WorkoutForm() {
-  const { id, routine, session } = useLocalSearchParams<{ id?: string; routine?: string; session?: string }>();
+  const { id, routine, session, launch } = useLocalSearchParams<{ id?: string; routine?: string; session?: string; launch?: string }>();
   const { profile, changed } = useApp();
   const profileId = profile?.id;
   const languageRef = useRef(profile?.language ?? 'en');
@@ -201,6 +202,10 @@ export default function WorkoutForm() {
         loadBundle(bundle);
         return;
       }
+      if (!consumeWorkoutLaunchIntent(launch, ownerId, routine ?? null)) {
+        router.replace('/(tabs)/workouts');
+        return;
+      }
       const result = await repo.beginWorkoutSession(ownerId, routine ?? null);
       if (!active) return;
       if (result.existing) {
@@ -216,7 +221,7 @@ export default function WorkoutForm() {
     }
     initialize().catch(error => { if (active) { message(error); if (router.canGoBack()) router.back(); else router.replace('/(tabs)/workouts'); } });
     return () => { active = false; };
-  }, [profileId, id, routine, session]);
+  }, [profileId, id, routine, session, launch]);
 
   // The elapsed timer ticks inside <LiveTimer>, so the exercise list does not re-render every second.
 
@@ -439,7 +444,8 @@ export default function WorkoutForm() {
         const finished = item.sets.length > 0 && doneInExercise === item.sets.length;
         const upcoming = live && activeExercise >= 0 && i > activeExercise;
         const previousSets = previous.get(item.exerciseId);
-        return <Animated.View key={item.id} entering={reduced ? undefined : FadeInDown.duration(260)} exiting={reduced ? undefined : FadeOut.duration(160)} layout={reduced ? undefined : LinearTransition.duration(240)} style={{ marginTop: 14, opacity: live && (finished || upcoming) ? 0.55 : 1 }}>
+        return <Animated.View key={item.id} entering={reduced ? undefined : FadeInDown.duration(260)} exiting={reduced ? undefined : FadeOut.duration(160)} layout={reduced ? undefined : LinearTransition.duration(240)} style={{ marginTop: 14 }}>
+          <View style={{ opacity: live && (finished || upcoming) ? 0.55 : 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 26, lineHeight: 28, letterSpacing: -0.8, includeFontPadding: false }}>{name}</Text>
@@ -458,6 +464,7 @@ export default function WorkoutForm() {
             onToggle={() => toggleSet(i, j)}
             onRemove={() => removeSet(i, j)}/>)}
           <AddSetRow onPress={() => addSet(i)}/>
+          </View>
         </Animated.View>;
       })}
       {draft.items.length === 0 && <EmptyAction text="Add your first exercise" onPress={() => { setEditingExercise(null); setPicker(true); }}/>}

@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, useWindowDimensions, View } from 'react-native';
 import { TapPressable as Pressable } from './MotionPressable';
@@ -146,7 +147,7 @@ function TabSwitch({ tab, width, yearLocked, onChange }: { tab: Tab; width: numb
   const target = TABS.indexOf(tab) * third;
   const offset = useSharedValue(target);
   useEffect(() => { offset.value = reduced ? target : withTiming(target, { duration: 220 }); }, [target, offset, reduced]);
-  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: offset.value }] }));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: animationValue(offset, target) }] }));
   return <View accessibilityRole="tablist" style={{ flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: light ? p.soft1 : p.card2 }}>
     <Animated.View style={[{ position: 'absolute', top: 4, left: 4, bottom: 4, width: third, borderRadius: 999, backgroundColor: light ? p.c8 : p.lime, boxShadow: light ? '0px 2px 8px rgba(11,20,70,0.12)' : undefined }, thumb]}/>
     {TABS.map(item => {

@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 import { useCallback, useEffect, useState } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -16,7 +17,7 @@ export function useSegmentThumb(index: number, count: number, rtl = false) {
   useEffect(() => { position.value = reduced ? index : withTiming(index, { duration: MOTION.segment, easing: Easing.out(Easing.cubic) }); }, [index, position, reduced]);
   const cell = Math.max(0, (width - 8) / Math.max(1, count));
   const direction = rtl ? -1 : 1;
-  const thumbStyle = useAnimatedStyle(() => ({ transform: [{ translateX: position.value * cell * direction }] }));
+  const thumbStyle = useAnimatedStyle(() => ({ transform: [{ translateX: animationValue(position, index) * cell * direction }] }));
   const onLayout = useCallback((event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width), []);
   return { onLayout, thumbStyle, cell, measured: width > 0 };
 }

@@ -1,6 +1,7 @@
 import { AccessoryWidgetBackground, Capsule, Chart, Circle, Gauge, HStack, Image, Rectangle, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import { accessibilityHidden, accessibilityLabel, background, containerBackground, font, foregroundStyle, frame, gaugeStyle, kerning, layoutPriority, lineLimit, minimumScaleFactor, multilineTextAlignment, padding, privacySensitive, rotationEffect, shapes, strokeBorder, widgetURL } from '@expo/ui/swift-ui/modifiers';
-import { createWidget, type WidgetEnvironment } from 'expo-widgets';
+import { type WidgetEnvironment } from 'expo-widgets';
+import { defineWidget } from './registration';
 import { PlatformColor } from 'react-native';
 import type { HabitsSnapshot } from './model';
 import type { WidgetHabitItem, WidgetSegment } from './widgetDesign';
@@ -38,13 +39,13 @@ const HabitsView = (props: HabitsSnapshot, environment: WidgetEnvironment) => {
   // no category palette, no branding. Names appear only when the user allowed them, and are
   // marked privacy-sensitive so a locked iPhone can redact them.
   if (family === 'accessoryInline') {
-    return <HStack modifiers={[widgetURL(props.url), accessibilityLabel(label), containerBackground('#00000000', 'widget')]}>
+    return <HStack modifiers={[widgetURL(props.url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget')]}>
       <Image systemName="checkmark"/>
       <Text modifiers={[privacySensitive()]}>{ready ? props.inline : props.title}</Text>
     </HStack>;
   }
   if (family === 'accessoryCircular') {
-    return <ZStack modifiers={[widgetURL(props.url), accessibilityLabel(label), containerBackground('#00000000', 'widget')]}>
+    return <ZStack modifiers={[widgetURL(props.url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget')]}>
       <AccessoryWidgetBackground/>
       <Gauge value={ready ? props.countRatio : 0} modifiers={[gaugeStyle('circularCapacity'), privacySensitive()]}
         currentValueLabel={<VStack spacing={0}>
@@ -59,7 +60,7 @@ const HabitsView = (props: HabitsSnapshot, environment: WidgetEnvironment) => {
     const next = props.small.items[0];
     const headline = !ready ? props.title : props.allDone || props.total === '0' ? props.message : next?.name || props.toGo;
     const bar = ready ? props.segments.small : [];
-    return <VStack spacing={4} alignment={edge} modifiers={[widgetURL(props.url), accessibilityLabel(label), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'trailing' : 'leading' })]}>
+    return <VStack spacing={4} alignment={edge} modifiers={[widgetURL(props.url), accessibilityLabel(props.title), containerBackground('#00000000', 'widget'), frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: rtl ? 'trailing' : 'leading' })]}>
       <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle({ type: 'hierarchical', style: 'secondary' }), lineLimit(1)]}>{ready && !props.allDone ? props.nextHeading : props.title}</Text>
       <Text modifiers={[font({ size: 16, weight: 'bold' }), lineLimit(1), minimumScaleFactor(0.7), privacySensitive()]}>{ready ? headline : notice}</Text>
       {bar.length > 0 && <HStack spacing={3} modifiers={[accessibilityHidden(true), privacySensitive()]}>
@@ -257,7 +258,7 @@ const HabitsView = (props: HabitsSnapshot, environment: WidgetEnvironment) => {
   </ZStack>;
 };
 
-export default createWidget('CubyfitHabits', HabitsView, {
+export default defineWidget('CubyfitHabits', HabitsView, {
   state: 'unavailable', day: '', dayLabel: '', title: 'Habits today', message: 'Open Cubyfit to see today', refreshMessage: 'Open Cubyfit to refresh', accessibility: 'Cubyfit Habits',
   theme: initialWidgetTheme, rtl: false, url: 'betterday:///habits',
   done: '—', total: '—', ratio: 0, percent: '', heading: 'Habits today', anytime: 'Anytime', celebration: '', allDone: false, namesShown: false,

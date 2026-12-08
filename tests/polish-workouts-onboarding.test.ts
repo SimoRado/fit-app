@@ -66,7 +66,7 @@ describe('workouts and loading polish', () => {
     expect(read('src/app/(tabs)/index.tsx')).toContain('background={done ? (p.light ? p.paleBlue : p.soft1)');
   });
   it('spaces the selected tab label from its icon', () => {
-    expect(read('src/app/(tabs)/_layout.tsx')).toContain('marginStart: interpolate(progress.value, [0, 1], [0, 7])');
+    expect(read('src/app/(tabs)/_layout.tsx')).toContain('marginStart: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 7])');
   });
   it('opens the exercise picker at a stable height in both editors', () => {
     expect(read('src/app/routine-form.tsx')).toContain('<BottomSheet stableHeight="88%"');

@@ -30,7 +30,7 @@ describe('row-level-equivalent Convex isolation', () => {
   it('rejects unauthenticated sync reads and writes', async () => {
     const t = convexTest(schema, modules);
     await expect(t.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).rejects.toThrow('Authentication required');
-    await expect(t.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: operation('0') })).rejects.toThrow('Authentication required');
+    await expect(t.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: operation('0'), expectedSubject: 'user_A' })).rejects.toThrow('Authentication required');
   });
 
   it('prevents a second identity from reading, deleting, or attaching nested records to another account backup', async () => {
@@ -40,18 +40,18 @@ describe('row-level-equivalent Convex isolation', () => {
     await alice.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     await bob.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
 
-    await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: operation('1') });
-    await alice.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: operation('2') });
-    await alice.mutation(api.sync.apply, { kind: 'workouts', clientId: workout.id, payload: JSON.stringify(workout), expectedRevision: 0, operationId: operation('3') });
+    await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: operation('1'), expectedSubject: 'user_A' });
+    await alice.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: operation('2'), expectedSubject: 'user_A' });
+    await alice.mutation(api.sync.apply, { kind: 'workouts', clientId: workout.id, payload: JSON.stringify(workout), expectedRevision: 0, operationId: operation('3'), expectedSubject: 'user_A' });
 
     expect((await bob.query(api.sync.page, { paginationOpts: { numItems: 100, cursor: null } })).page).toEqual([]);
     const crossAccountExercise = { id: 'link-b', workout_id: workout.id, exercise_id: 'bench', position: 0 };
-    await expect(bob.mutation(api.sync.apply, {
-      kind: 'workout_exercises', clientId: crossAccountExercise.id, payload: JSON.stringify(crossAccountExercise), expectedRevision: 0, operationId: operation('4'),
-    })).rejects.toThrow('Parent record is not synchronized');
+    expect(await bob.mutation(api.sync.apply, {
+      kind: 'workout_exercises', clientId: crossAccountExercise.id, payload: JSON.stringify(crossAccountExercise), expectedRevision: 0, operationId: operation('4'), expectedSubject: 'user_B',
+    })).toMatchObject({ status: 'rejected', code: 'dependency' });
 
     expect(await bob.mutation(api.sync.apply, {
-      kind: 'profile', clientId: profile.id, payload: null, expectedRevision: 1, operationId: operation('5'),
+      kind: 'profile', clientId: profile.id, payload: null, expectedRevision: 1, operationId: operation('5'), expectedSubject: 'user_B',
     })).toEqual({ status: 'conflict', revision: 0 });
 
     const aliceRows = (await alice.query(api.sync.page, { paginationOpts: { numItems: 100, cursor: null } })).page;

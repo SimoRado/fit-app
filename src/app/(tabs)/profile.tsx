@@ -109,7 +109,7 @@ export default function ProfileScreen() {
     try {
       // Cancel this account's scheduled notifications before the session ends so
       // they never fire for the next person who signs in on this device.
-      await invalidateWidgetAccount();
+      await invalidateWidgetAccount().catch(() => undefined); // The root retries native cleanup after sign-out.
       await clearAccountReminders();
       await signOut(); // The root navigator then routes back to the auth flow.
     } catch (error) { setSigningOut(false); message(error); }

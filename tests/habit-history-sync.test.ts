@@ -18,11 +18,11 @@ async function user() {
   const t = convexTest(schema, modules);
   const alice = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
   await alice.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-  await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(1) });
+  await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(1), expectedSubject: 'user_A' });
   return { t, alice };
 }
-const push = (client: Awaited<ReturnType<typeof user>>['alice'], payload: Record<string, unknown>, expectedRevision: number, n: number) =>
-  client.mutation(api.sync.apply, { kind: 'habit_days', clientId: String(payload.id), payload: JSON.stringify(payload), expectedRevision, operationId: op(n) });
+const push = (client: Awaited<ReturnType<typeof user>>['alice'], payload: Record<string, unknown>, expectedRevision: number, n: number, expectedSubject = 'user_A') =>
+  client.mutation(api.sync.apply, { kind: 'habit_days', clientId: String(payload.id), payload: JSON.stringify(payload), expectedRevision, operationId: op(n), expectedSubject });
 
 describe('habit_days cloud contract (source; deploy pending approval)', () => {
   it('accepts a consistent day snapshot under the owner profile', async () => {
@@ -32,17 +32,17 @@ describe('habit_days cloud contract (source; deploy pending approval)', () => {
 
   it('rejects snapshots whose counts do not match their own items, or that belong to another id', async () => {
     const { alice } = await user();
-    await expect(push(alice, day({ completed: 2, percent: 100 }), 0, 3)).rejects.toThrow('Invalid habit history');
-    await expect(push(alice, day({ percent: 60 }), 0, 4)).rejects.toThrow('Invalid habit history');
-    await expect(push(alice, day({ id: 'profile-1:2026-11-10' }), 0, 5)).rejects.toThrow();
-    await expect(push(alice, day({ status: 'maybe' }), 0, 6)).rejects.toThrow('Invalid habit history');
+    expect(await push(alice, day({ completed: 2, percent: 100 }), 0, 3)).toMatchObject({ status: 'rejected', code: 'invalid_record' });
+    expect(await push(alice, day({ percent: 60 }), 0, 4)).toMatchObject({ status: 'rejected', code: 'invalid_record' });
+    expect(await push(alice, day({ id: 'profile-1:2026-11-10' }), 0, 5)).toMatchObject({ status: 'rejected', code: 'invalid_record' });
+    expect(await push(alice, day({ status: 'maybe' }), 0, 6)).toMatchObject({ status: 'rejected', code: 'invalid_record' });
   });
 
   it('requires the profile to be synchronized first and isolates accounts', async () => {
     const t = convexTest(schema, modules);
     const bob = t.withIdentity({ subject: 'user_B', issuer: 'https://clerk.example' });
     await bob.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-    await expect(push(bob, day(), 0, 7)).rejects.toThrow('Parent record is not synchronized');
+    expect(await push(bob, day(), 0, 7, 'user_B')).toMatchObject({ status: 'rejected', code: 'dependency' });
   });
 
   it('converges two devices: final beats open, then the newest snapshot wins', async () => {

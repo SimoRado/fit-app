@@ -7,7 +7,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import { useAction } from 'convex/react';
 import { router } from 'expo-router';
 import { api } from '../../convex/_generated/api';
-import { forgetDeletion, rememberDeletion } from '../data/pendingDeletion';
+import { forgetDeletion, pendingDeletions, rememberDeletion, replaceDeletion } from '../data/pendingDeletion';
 import { blockAccountForDeletion, unblockAccountAfterRejectedDeletion } from '../data/deletionLifecycle';
 import { deletionFailure } from '../core/accountDeletionErrors';
 import { localize } from '../core/i18n';
@@ -63,9 +63,17 @@ export default function DeleteAccount() {
   }
   async function startDeletion(job: { receipt: string }) {
     if (!userId) return;
-    await rememberDeletion({ userId, receipt: job.receipt });
+    const prior = (await pendingDeletions()).find(item => item.userId === userId);
+    await replaceDeletion({ userId, receipt: job.receipt, createdAt: prior?.createdAt ?? Date.now(), language });
     // The backend has now created the deletion job, so normal local sync must stop.
     blockAccountForDeletion(userId);
+  }
+  async function getOrCreateReceipt() {
+    if (!userId) throw Error('Sign in again before deleting your account.');
+    const prior = (await pendingDeletions()).find(item => item.userId === userId);
+    const receipt = prior?.receipt ?? Crypto.randomUUID() + Crypto.randomUUID();
+    const saved = await rememberDeletion({ userId, receipt, createdAt: prior?.createdAt ?? Date.now(), language });
+    return saved.receipt;
   }
   async function manualAppleFallback(receipt: string) {
     if (!userId) return;
@@ -89,7 +97,7 @@ export default function DeleteAccount() {
   async function authorizeApple(challenge: AppleChallenge, receipt: string, allowManualFallback: boolean) {
     if (Platform.OS !== 'ios' || !(await AppleAuthentication.isAvailableAsync())) {
       if (allowManualFallback) offerManualFallback(receipt, 'Apple authorization is unavailable on this device. You can still delete your account and revoke Apple authorization manually.');
-      else setNotice('Apple verification is unavailable on this device. Your account was not deleted. Use email verification or try again on a supported iPhone.');
+      else { if (userId) await forgetDeletion(userId); setNotice('Apple verification is unavailable on this device. Your account was not deleted. Use email verification or try again on a supported iPhone.'); }
       return;
     }
     setBusy(true); setNotice('Confirming Apple authorization before deletion…');
@@ -101,6 +109,7 @@ export default function DeleteAccount() {
       await startDeletion(job); setNotice('Apple authorization was revoked. Your Cubyfit account deletion has started.');
     } catch (error) {
       const code = (error as { code?: string }).code;
+      if (code === 'ERR_REQUEST_CANCELED' && userId) { await forgetDeletion(userId).catch(() => undefined); unblockAccountAfterRejectedDeletion(userId); }
       if (!allowManualFallback) {
         setNotice(code === 'ERR_REQUEST_CANCELED' ? 'Apple verification was cancelled. Your account was not deleted.' : 'Apple verification could not be completed. Your account was not deleted. Try again or use email verification.');
       } else if (code === 'ERR_REQUEST_CANCELED') offerManualFallback(receipt, 'Apple authorization was cancelled. Automatic revocation did not occur.');
@@ -113,11 +122,12 @@ export default function DeleteAccount() {
     try {
       const sessionToken = await getToken({ skipCache: true });
       if (!sessionToken) throw Error('Sign in again before deleting your account.');
-      const requestReceipt = Crypto.randomUUID() + Crypto.randomUUID();
+      const requestReceipt = await getOrCreateReceipt();
       const challenge = await prepareAppleReverification({ confirmation: SERVER_CONFIRMATION, sessionToken, receipt: requestReceipt });
       await authorizeApple(challenge, requestReceipt, false);
     } catch (error) {
       const failure = deletionFailure(error);
+      if (!failure.jobMayExist && userId) { await forgetDeletion(userId).catch(() => undefined); unblockAccountAfterRejectedDeletion(userId); }
       setNotice(failure.reverify ? 'Apple verification could not be prepared. Your account was not deleted. Sign in again and retry.' : failure.message);
     } finally { setBusy(false); }
   }
@@ -127,7 +137,9 @@ export default function DeleteAccount() {
     try {
       const sessionToken = await getToken({ skipCache: true });
       if (!sessionToken) throw Error('Sign in again before deleting your account.');
-      const requestReceipt = Crypto.randomUUID() + Crypto.randomUUID();
+      const requestReceipt = await getOrCreateReceipt();
+      // The SecureStore receipt is durable before the server can accept deletion. A lost action
+      // response therefore still leaves the device with the completion capability it needs.
       const result = await prepare({ confirmation: SERVER_CONFIRMATION, sessionToken, receipt: requestReceipt });
       if (result.kind === 'ready') await startDeletion(result);
       else { const challenge = { challengeId: result.challengeId, nonce: result.nonce, expiresAt: result.expiresAt }; await authorizeApple(challenge, requestReceipt, true); }

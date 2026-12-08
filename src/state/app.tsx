@@ -1,6 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { repo } from '../data/db';
+import { getLocalDataEpoch, repo } from '../data/db';
 import { Language, Profile } from '../core/types';
 import { setActiveLanguage } from '../core/i18n';
 import { reconcileReminders } from '../services/reminders';
@@ -25,8 +25,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const { appearance, setAppearance: applyAppearance, style, setStyle: applyStyle } = useVoltTheme();
   const [styleMode, applyStyleMode] = useState<StyleMode>('profile');
   const [sex, applySex] = useState<Sex | null>(null);
+  const refreshSequence = useRef(0);
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
+    const epoch = getLocalDataEpoch();
     const [next, preferences] = await Promise.all([repo.profile(), repo.preferences()]);
+    if (sequence !== refreshSequence.current || epoch !== getLocalDataEpoch()) return;
     const savedAppearance = parseAppearance(preferences.find(item => item.key === 'appearance')?.value);
     applyAppearance(savedAppearance);
     const storedMode = preferences.find(item => item.key === STYLE_MODE_KEY)?.value;

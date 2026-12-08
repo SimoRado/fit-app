@@ -36,8 +36,8 @@ const privacyUrl = httpsUrl(process.env.EXPO_PUBLIC_PRIVACY_URL);
 const benefits: { icon: VoltIcon; title: string; text: string }[] = [
   { icon: 'checkmark-circle-outline', title: 'Unlimited habits', text: 'Daily, weekly and quantity habits with streaks' },
   { icon: 'bar-chart-outline', title: 'Full progress', text: 'Week, month and year views' },
-  { icon: 'restaurant-outline', title: 'Smarter nutrition', text: 'Personal calorie and macro targets' },
-  { icon: 'barbell-outline', title: 'Every workout', text: 'Full library, saved routines, history' },
+  { icon: 'calendar-outline', title: 'Extended history', text: 'Browse earlier habit months and year views' },
+  { icon: 'bar-chart-outline', title: 'More weight trends', text: 'See 90-day and full-history charts' },
 ];
 
 export function Paywall({ onClose }: { onClose: () => void }) {

@@ -12,6 +12,7 @@ import { gymSchedulePreferenceKey, parseGymSchedule, serializeGymSchedule } from
 import { blankTarget, decodeRoutineTargets, encodeRoutineTargets, routineDraftFrom, routineSetsPreferenceKey, validateRoutineDraft, type RoutineDraft, type TargetSet } from '../core/routineDraft';
 import type { Routine, RoutineExercise, WorkoutExercise, WorkoutSet } from '../core/types';
 import { assertMayCreate, type FeatureAccess } from '../services/featureLimits';
+import { withUserRequestedDeletion } from './syncDeletionIntent';
 
 type Tx = Pick<SQLiteDatabase, 'runAsync' | 'getFirstAsync' | 'getAllAsync'>;
 type Db = Pick<SQLiteDatabase, 'withExclusiveTransactionAsync' | 'getFirstAsync' | 'getAllAsync'>;
@@ -26,7 +27,7 @@ async function ownedRoutine(tx: Tx, ownerId: string, routineId: string) {
 export async function saveRoutineDraft(database: Db, ownerId: string, draft: RoutineDraft, names: ReadonlyMap<string, string> | undefined, access: FeatureAccess): Promise<string> {
   validateRoutineDraft(draft, names);
   const routineId = draft.id ?? uid();
-  await database.withExclusiveTransactionAsync(async tx => {
+  await database.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
     const existing = await ownedRoutine(tx, ownerId, routineId);
     if (draft.id && !existing) throw Error('This routine was deleted. Go back and create it again.');
     // Creation is checked with the insert under one exclusive transaction. Existing routines
@@ -39,7 +40,7 @@ export async function saveRoutineDraft(database: Db, ownerId: string, draft: Rou
     await tx.runAsync('DELETE FROM routine_exercises WHERE routine_id=?', routineId);
     for (const [position, item] of draft.exercises.entries()) await tx.runAsync('INSERT INTO routine_exercises VALUES (?,?,?,?)', uid(), routineId, item.exerciseId, position);
     await tx.runAsync('INSERT OR REPLACE INTO preferences VALUES (?,?)', routineSetsPreferenceKey(routineId), encodeRoutineTargets(draft.exercises));
-  });
+  }));
   return routineId;
 }
 
@@ -48,7 +49,7 @@ export async function saveRoutineDraft(database: Db, ownerId: string, draft: Rou
  * Workouts started from the routine are separate records and are not touched.
  */
 export async function deleteRoutine(database: Db, ownerId: string, routineId: string) {
-  await database.withExclusiveTransactionAsync(async tx => {
+  await database.withExclusiveTransactionAsync(tx => withUserRequestedDeletion(tx, async () => {
     const routine = await ownedRoutine(tx, ownerId, routineId);
     if (!routine) return;
     // Explicit child delete: exclusive-transaction connections do not run ON DELETE CASCADE.
@@ -61,7 +62,7 @@ export async function deleteRoutine(database: Db, ownerId: string, routineId: st
       const kept = current.filter(item => item.kind !== 'routine' || item.routineId !== routineId);
       if (kept.length !== current.length) await tx.runAsync('INSERT OR REPLACE INTO preferences VALUES (?,?)', gymSchedulePreferenceKey, serializeGymSchedule(kept));
     }
-  });
+  }));
 }
 
 /** Loads an editable draft for an existing routine (planned sets default to one blank set). */

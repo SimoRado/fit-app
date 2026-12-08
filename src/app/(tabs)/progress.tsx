@@ -1,3 +1,4 @@
+import { animationValue } from '../../ui/animationValue';
 import React, { useEffect, useMemo, useState } from 'react';
 import { LayoutChangeEvent, View } from 'react-native';
 import { TapPressable as Pressable } from '../../ui/MotionPressable';
@@ -16,6 +17,7 @@ import { Exercise, Habit, WeightEntry, Workout, WorkoutExercise, WorkoutSet } fr
 import { repo } from '../../data/db';
 import { useApp } from '../../state/app';
 import { useSubscription } from '../../state/subscriptions';
+import { canUseProgressWeightRange, effectiveProgressWeightRange, type ProgressWeightRange } from '../../core/proAccess';
 import { canViewProgressPeriod, guardProgressPeriod, progressFloor, progressRange, visibleProgressRange, type ProgressPeriod } from '../../core/progressAccess';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
@@ -28,7 +30,7 @@ import { localeFor, shortDay } from '../../ui/dates';
 import { EmptyAction, KpiRow, ListRow, MiniBar, SectionLink, UnderlineTabs, useEntering, usePalette } from '../../ui/voltKit';
 
 type Period = ProgressPeriod;
-type WeightRange = 'All' | 'Month' | 'Week';
+type WeightRange = ProgressWeightRange;
 const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
 const monthEnd = (day: string) => { const date = fromDay(monthStart(day)); return dayKey(new Date(date.getFullYear(), date.getMonth() + 1, 0, 12)); };
 const previousLabel: Record<Period, string> = { Day: 'vs yesterday', Week: 'vs last week', Month: 'vs last month', Year: 'vs last year' };
@@ -146,7 +148,7 @@ export default function Progress() {
   </Page>;
 
   return <Page title="Progress" eyebrow="Statistics">
-    <WeightCard weights={weights} startWeight={profile?.start_weight ?? null} target={profile?.target_weight ?? null} locale={locale}/>
+    <WeightCard weights={weights} startWeight={profile?.start_weight ?? null} target={profile?.target_weight ?? null} locale={locale} subscription={subscription}/>
 
     <View style={{ marginTop: 6 }}><UnderlineTabs options={['Day', 'Week', 'Month', 'Year'] as const} value={period} icons={isPro ? undefined : { Year: 'lock-closed' }} hints={isPro ? undefined : { Year: 'Cubyfit Pro' }} onChange={choosePeriod}/></View>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
@@ -245,7 +247,7 @@ function Bar({ value, empty, future, now, on, label, index, onPress }: { value: 
   const reduced = useReducedMotion();
   const height = useSharedValue(reduced ? value : 0);
   useEffect(() => { height.value = reduced ? value : withDelay(Math.min(index, 14) * 30, withTiming(value, { duration: 700, easing: Easing.bezier(0.22, 1, 0.36, 1) })); }, [height, index, reduced, value]);
-  const style = useAnimatedStyle(() => ({ height: `${Math.max(3, height.value * 100)}%` }));
+  const style = useAnimatedStyle(() => ({ height: `${Math.max(3, animationValue(height, reduced ? value : 0) * 100)}%` }));
   const highlight = now || on;
   return <Pressable accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={label ? `${label}, ${empty ? 'no habits recorded' : `${Math.round(value * 100)} percent`}` : undefined} disabled={!onPress} onPress={onPress} style={{ flex: 1, height: '100%', alignItems: 'center', gap: 8 }}>
     <View style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
@@ -280,11 +282,13 @@ const WC_W = 300, WC_H = 118;
  * Current / Goal / Progress, All / Month / Week and a tappable line chart.
  * Points sit at their real dates; tapping the card opens Weight details.
  */
-function WeightCard({ weights, startWeight, target, locale }: { weights: WeightEntry[]; startWeight: number | null; target: number | null; locale: string }) {
+function WeightCard({ weights, startWeight, target, locale, subscription }: { weights: WeightEntry[]; startWeight: number | null; target: number | null; locale: string; subscription: { ready: boolean; isPremium: boolean; error: string | null } }) {
   const p = usePalette();
-  const [range, setRange] = useState<WeightRange>('Week');
+  const [requestedRange, setRange] = useState<WeightRange>('Week');
+  const range = effectiveProgressWeightRange(requestedRange, subscription);
   const [width, setWidth] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => { if (subscription.ready && !subscription.isPremium && requestedRange === 'All') { setRange('Month'); setPicked(null); } }, [subscription.ready, subscription.isPremium, requestedRange]);
   const today = dayKey();
   const daily = dailyWeights(weights);
   const latest = daily.at(-1);
@@ -312,7 +316,7 @@ function WeightCard({ weights, startWeight, target, locale }: { weights: WeightE
         <Text style={{ color: 'rgba(255,255,255,0.78)', fontFamily: fonts.semibold, fontSize: 12, marginTop: 6 }}>{label}</Text>
       </View>)}
     </View>
-    <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 18, marginTop: 20 }}>{tabs.map(tab => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: tab === range }} hitSlop={8} onPress={() => { setRange(tab); setPicked(null); }} style={{ paddingVertical: 4, borderBottomWidth: 1.6, borderBottomColor: tab === range ? p.pgHl : 'transparent' }}><Text style={{ color: tab === range ? '#FFFFFF' : 'rgba(255,255,255,0.6)', fontFamily: fonts.semibold, fontSize: 13 }}>{tab}</Text></Pressable>)}</View>
+    <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 18, marginTop: 20 }}>{tabs.map(tab => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: tab === range }} accessibilityHint={tab === 'All' && !subscription.isPremium ? 'Cubyfit Pro' : undefined} hitSlop={8} onPress={event => { event.stopPropagation(); if (!canUseProgressWeightRange(tab, subscription)) { router.push('/paywall'); return; } setRange(tab); setPicked(null); }} style={{ paddingVertical: 4, borderBottomWidth: 1.6, borderBottomColor: tab === range ? p.pgHl : 'transparent' }}><Text style={{ color: tab === range ? '#FFFFFF' : 'rgba(255,255,255,0.6)', fontFamily: fonts.semibold, fontSize: 13 }}>{tab}{tab === 'All' && !subscription.isPremium ? ' 🔒' : ''}</Text></Pressable>)}</View>
     <Text style={{ color: 'rgba(255,255,255,0.78)', fontFamily: fonts.medium, fontSize: 12, marginTop: 12 }}>{readout}</Text>
     <View onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)} style={{ height: height || WC_H, marginTop: 6 }}>
       {geometry && <Svg width={width} height={height}>

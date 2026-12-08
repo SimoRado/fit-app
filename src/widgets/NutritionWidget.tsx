@@ -1,6 +1,7 @@
 import { Capsule, Chart, Circle, HStack, Image, Rectangle, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import { accessibilityHidden, accessibilityLabel, containerBackground, font, foregroundStyle, frame, kerning, layoutPriority, lineLimit, minimumScaleFactor, multilineTextAlignment, padding, privacySensitive, strokeBorder, widgetURL } from '@expo/ui/swift-ui/modifiers';
-import { createWidget, type WidgetEnvironment } from 'expo-widgets';
+import { type WidgetEnvironment } from 'expo-widgets';
+import { defineWidget } from './registration';
 import { PlatformColor } from 'react-native';
 import type { NutritionMacro, NutritionSnapshot } from './model';
 import { initialWidgetTheme } from './initialTheme';
@@ -169,7 +170,7 @@ const NutritionView = (props: NutritionSnapshot, environment: WidgetEnvironment)
   </ZStack>;
 };
 
-export default createWidget('CubyfitNutrition', NutritionView, {
+export default defineWidget('CubyfitNutrition', NutritionView, {
   state: 'unavailable', day: '', dayLabel: '', title: 'Nutrition', message: 'Open Cubyfit to see today', refreshMessage: 'Open Cubyfit to refresh', accessibility: 'Cubyfit Nutrition',
   theme: initialWidgetTheme, rtl: false, url: 'betterday:///nutrition',
   consumed: '—', target: '—', balance: '—', balanceLabel: '', ratio: 0, macros: [], kcalLabel: 'kcal',

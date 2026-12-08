@@ -32,6 +32,9 @@
   "env": {
     "production": {
       "workers_dev": true,
+      "routes": [
+        { "pattern": "catalog.cubyfit.app/*", "zone_name": "cubyfit.app" }
+      ],
       "r2_buckets": [
         { "binding": "CATALOG_BUCKET", "bucket_name": "cubyfit-assets" }
       ],

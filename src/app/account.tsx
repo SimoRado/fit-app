@@ -9,6 +9,7 @@ import { useSync } from '../state/sync';
 import { Button, Card, Field, message, Page, styles } from '../ui/components';
 import { Text } from '../ui/LocalizedText';
 import { invalidateWidgetAccount } from '../widgets/publisher';
+import { reportFailure } from '../core/monitoring';
 
 export default function Account() {
   const { user } = useUser();
@@ -33,7 +34,7 @@ export default function Account() {
       <Button title="Cubyfit Pro" kind="ghost" onPress={() => router.push('/paywall')}/>
       {admobTestingEnabled && <Button title="AdMob Testing" kind="ghost" onPress={() => router.push('/admob-testing')}/>}
       <Button title="Data & Privacy" kind="ghost" onPress={() => router.push('/cloud-sync')}/>
-      <Button title="Sign out" kind="ghost" onPress={async () => { try { await invalidateWidgetAccount(); await clearAccountReminders(); await signOut(); } catch (error) { message(error); } }}/>
+      <Button title="Sign out" kind="ghost" onPress={async () => { try { await invalidateWidgetAccount().catch(cause => reportFailure('signout-widget', cause)); await clearAccountReminders(); await signOut(); } catch (error) { message(error); } }}/>
     </Card>
     <Card><Text style={styles.label}>Food data attribution</Text>
       <Text style={styles.muted}>Food catalog by <Link href="https://www.opennutrition.app" style={{ textDecorationLine: 'underline' }}>OpenNutrition</Link>, shared under the <Link href="https://opendatacommons.org/licenses/odbl/1-0/" style={{ textDecorationLine: 'underline' }}>Open Database License</Link>. Portions include data © <Link href="https://world.openfoodfacts.org" style={{ textDecorationLine: 'underline' }}>Open Food Facts contributors</Link>.</Text>

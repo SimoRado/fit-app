@@ -3,8 +3,9 @@ import { useAuth } from '@clerk/expo';
 import { AppState, Platform } from 'react-native';
 import Purchases, { type CustomerInfo, type PurchasesOffering, type PurchasesPackage } from 'react-native-purchases';
 import { reportFailure } from '../core/monitoring';
-import { activeEntitlements, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo } from '../services/subscriptionLogic';
+import { activeEntitlements, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, premiumDecision, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo, type PremiumDecision } from '../services/subscriptionLogic';
 import { runtimeSignals } from '../core/runtime';
+import { purchaseErrorMessage } from '../services/paywallLogic';
 import { isAccountDeletionBlocked, useAccountDeletionBlocked } from '../data/deletionLifecycle';
 
 const revenueCatKey = resolveRevenueCatApiKey({
@@ -20,6 +21,7 @@ const entitlement = resolveCubyfitEntitlementId(process.env.EXPO_PUBLIC_REVENUEC
 const entitlementId = entitlement.id;
 const preview = runtimeSignals().kind === 'expo-go';
 let configured = false;
+let loggingConfigured = false;
 let identityQueue: Promise<void> = Promise.resolve();
 let purchaseSequence = 0;
 
@@ -42,7 +44,12 @@ function subscriptionDiagnostic(event: string, info: CustomerInfo | null, extra:
 function alignIdentity(userId: string) {
   const next = identityQueue.catch(() => undefined).then(async () => {
     if (isAccountDeletionBlocked(userId)) return;
-    if (!configured) { Purchases.configure({ apiKey: apiKey!, appUserID: userId }); configured = true; }
+    if (!loggingConfigured) {
+      loggingConfigured = true;
+      await Purchases.setLogLevel(__DEV__ ? Purchases.LOG_LEVEL.DEBUG : Purchases.LOG_LEVEL.WARN)
+        .catch(cause => reportFailure('subscriptions-log-level', cause));
+    }
+    if (!configured) { Purchases.configure({ apiKey: apiKey!, appUserID: userId, entitlementVerificationMode: Purchases.ENTITLEMENT_VERIFICATION_MODE.INFORMATIONAL }); configured = true; }
     else if (await Purchases.getAppUserID() !== userId && !isAccountDeletionBlocked(userId)) await Purchases.logIn(userId);
   });
   identityQueue = next;
@@ -52,14 +59,14 @@ function alignIdentity(userId: string) {
 type State = {
   ready: boolean; loading: boolean; busy: boolean; error: string | null;
   offering: PurchasesOffering | null; info: CustomerInfo | null;
-  activeIds: string[]; isPremium: boolean; entitlementId?: string;
+  activeIds: string[]; isPremium: boolean; decision: PremiumDecision; refreshFailed: boolean; entitlementId?: string;
   refresh: () => Promise<void>;
   /** `premium` is read from the CustomerInfo returned after the purchase, never from the button press. */
   purchase: (item: PurchasesPackage) => Promise<{ outcome: 'success' | 'cancelled'; premium: boolean }>;
   restore: () => Promise<{ premium: boolean }>;
 };
 const Context = createContext<State | null>(null);
-function errorText(error: unknown) { return error instanceof Error ? error.message : 'RevenueCat could not complete this request.'; }
+function errorText(error: unknown) { return purchaseErrorMessage(error); }
 
 export function SubscriptionProvider({ children }: { children: React.ReactNode }) {
   const { isLoaded, userId } = useAuth();
@@ -69,6 +76,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [info, setInfo] = useState<CustomerInfo | null>(null);
   const [identifiedUser, setIdentifiedUser] = useState<string | null>(null);
@@ -78,17 +86,19 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const busyRef = useRef(false);
 
   const assertIdentity = useCallback(async () => {
-    if (!ready || !userId || currentUser.current !== userId || await Purchases.getAppUserID() !== userId) throw Error('Subscription account is still changing. Please retry.');
+    if (!ready || !userId || currentUser.current !== userId || await Purchases.getAppUserID() !== userId) throw Object.assign(new Error('Subscription account is still changing.'), { code: '40' });
   }, [ready, userId]);
 
   const refresh = useCallback(async () => {
     if (!ready) { setRetry(value => value + 1); return; }
     await assertIdentity(); setLoading(true); setError(null);
+    const requestSequence = ++customerInfoSequence.current;
     try {
       const nextInfo = await Purchases.getCustomerInfo();
       await assertIdentity();
-      customerInfoSequence.current++;
+      if (requestSequence !== customerInfoSequence.current) return;
       setInfo(nextInfo);
+      setRefreshFailed(false);
       subscriptionDiagnostic('customer-info-refreshed', nextInfo, { foreground: AppState.currentState === 'active' });
       try {
         const offers = await Purchases.getOfferings();
@@ -100,16 +110,16 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         setError(errorText(cause));
         reportFailure('subscriptions-offerings', cause);
       }
-    } catch (cause) { setError(errorText(cause)); throw cause; }
-    finally { setLoading(false); }
-  }, [assertIdentity, ready]);
+    } catch (cause) { if (currentUser.current === userId) { setRefreshFailed(true); setError(errorText(cause)); } throw cause; }
+    finally { if (currentUser.current === userId) setLoading(false); }
+  }, [assertIdentity, ready, userId]);
 
   useEffect(() => {
     const seq = ++generation.current;
-    setReady(false); setInfo(null); setOffering(null); setError(null); setIdentifiedUser(null);
+    setReady(false); setInfo(null); setOffering(null); setError(null); setRefreshFailed(false); setIdentifiedUser(null);
     if (!isLoaded || !userId || deleting) { currentUser.current = null; return; }
-    if (entitlement.error) { setError(entitlement.error); return; }
-    if (revenueCatKey.error) { setError(revenueCatKey.error); return; }
+    if (entitlement.error) { setError(errorText({ code: '23' })); return; }
+    if (revenueCatKey.error) { setError(errorText({ code: '23' })); return; }
     if (preview) { setError('Purchases require a development build. Expo Go only previews this screen.'); return; }
     let listener: ((info: CustomerInfo) => void) | null = null;
     const start = async () => {
@@ -120,10 +130,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         if (await Purchases.getAppUserID() !== userId) throw Error('Subscription account is still changing. Please retry.');
         currentUser.current = userId;
         listener = next => {
+          if (busyRef.current) return;
           const listenerSequence = ++customerInfoSequence.current;
           void Purchases.getAppUserID().then(id => {
-          if (listenerSequence === customerInfoSequence.current && id === userId && seq === generation.current && currentUser.current === userId) {
+          if (!busyRef.current && listenerSequence === customerInfoSequence.current && id === userId && seq === generation.current && currentUser.current === userId) {
             setInfo(next);
+            setRefreshFailed(false);
             subscriptionDiagnostic('customer-info-listener', next, { identityAligned: true });
           }
         }).catch(() => undefined); };
@@ -132,10 +144,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         // needed to sell plans and may be absent (for example, before Play
         // products are attached in RevenueCat). Do not let that failure make
         // a successfully identified customer's entitlement unresolved.
+        const initialInfoSequence = ++customerInfoSequence.current;
         const nextInfo = await Purchases.getCustomerInfo();
         if (seq !== generation.current) return;
         if (await Purchases.getAppUserID() !== userId) throw Error('Subscription account is still changing. Please retry.');
-        customerInfoSequence.current++; setInfo(nextInfo); setIdentifiedUser(userId); setReady(true);
+        if (initialInfoSequence === customerInfoSequence.current) { setInfo(nextInfo); setRefreshFailed(false); }
+        setIdentifiedUser(userId); setReady(true);
         subscriptionDiagnostic('customer-info-initialized', nextInfo, { identityAligned: true });
         try {
           const offers = await Purchases.getOfferings();
@@ -164,6 +178,16 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     });
     return () => listener.remove();
   }, [ready, userId, refresh]);
+  // RevenueCat serves cached CustomerInfo and performs its own five-minute network refresh.
+  // A foreground session still asks periodically so revocations reach an open premium screen.
+  useEffect(() => {
+    if (!ready || !userId) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active' && !busyRef.current)
+        void refresh().catch(() => undefined);
+    }, 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [ready, userId, refresh]);
   async function purchase(item: PurchasesPackage): Promise<{ outcome: 'success' | 'cancelled'; premium: boolean }> {
     if (busyRef.current) return { outcome: 'cancelled', premium: hasPremium(info, entitlementId) };
     await assertIdentity();
@@ -175,18 +199,16 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     try {
       const result = await Purchases.purchasePackage(item);
       await assertIdentity();
-      customerInfoSequence.current++;
-      setInfo(result.customerInfo);
+      // The purchase callback is diagnostic only. A same-account verified refresh decides access.
       subscriptionDiagnostic('purchase-completed', result.customerInfo, { operation, purchaseResultReceived: true, packageIdentifier: item.identifier, productIdentifier: result.productIdentifier, identityAligned: true, previousPremium, newPremium: hasPremium(result.customerInfo, entitlementId) });
-      // A purchase response is authoritative, but iOS may still have an older cached
-      // CustomerInfo when the listener/foreground refresh races the Test Store update.
-      // Invalidate exactly once and fetch again for this same identified account; no retry loop
-      // and no access decision is made from the purchase result alone.
+      // iOS may still have older cached CustomerInfo when a listener/foreground refresh
+      // races the Test Store update. Invalidate once and fetch for this identified account.
       await Purchases.invalidateCustomerInfoCache();
       await assertIdentity();
       subscriptionDiagnostic('purchase-cache-invalidated', result.customerInfo, { operation, identityAligned: true });
       const updated = await Purchases.getCustomerInfo();
       await assertIdentity(); customerInfoSequence.current++; setInfo(updated);
+      setRefreshFailed(false);
       subscriptionDiagnostic('purchase-refreshed', updated, { operation, purchaseResultReceived: true, identityAligned: true, previousPremium, newPremium: hasPremium(updated, entitlementId) });
       return { outcome: 'success', premium: hasPremium(updated, entitlementId) };
     } catch (cause) {
@@ -202,9 +224,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     try {
       const restored = await Purchases.restorePurchases();
       await assertIdentity();
-      setInfo(restored);
       subscriptionDiagnostic('restore-customer-info', restored, { restoreResultReceived: true });
-      return { premium: hasPremium(restored, entitlementId) };
+      await Purchases.invalidateCustomerInfoCache();
+      await assertIdentity();
+      const updated = await Purchases.getCustomerInfo();
+      await assertIdentity(); customerInfoSequence.current++; setInfo(updated); setRefreshFailed(false);
+      return { premium: hasPremium(updated, entitlementId) };
     }
     catch (cause) { setError(errorText(cause)); throw cause; }
     finally { busyRef.current = false; setBusy(false); }
@@ -212,7 +237,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const safeInfo = visibleCustomerInfo(info, userId, identifiedUser);
   const safeReady = ready && !!safeInfo;
   const activeIds = activeEntitlements(safeInfo, entitlementId);
-  const value: State = { ready: safeReady, loading, busy, error, offering: safeReady ? offering : null, info: safeInfo, activeIds, isPremium: safeReady && hasPremium(safeInfo, entitlementId), entitlementId, refresh, purchase, restore };
+  const value: State = { ready: safeReady, loading, busy, error, refreshFailed, offering: safeReady ? offering : null, info: safeInfo, activeIds, isPremium: safeReady && hasPremium(safeInfo, entitlementId), decision: safeReady ? premiumDecision(safeInfo, entitlementId) : 'unresolved', entitlementId, refresh, purchase, restore };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export function useSubscription() { const value = useContext(Context); if (!value) throw Error('SubscriptionProvider is missing'); return value; }

@@ -1,3 +1,4 @@
+import { animationValue } from './animationValue';
 import React, { Profiler, useEffect, useRef, useState, type ProfilerOnRenderCallback } from 'react';
 import { ActivityIndicator, ScrollView, View, type ScrollViewInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -56,7 +57,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, t
   const segment = options.length ? (width - 8) / options.length : 0;
   const offset = useSharedValue(index * segment);
   useEffect(() => { offset.value = reduced ? index * segment : withTiming(index * segment, { duration: 220, easing: Easing.out(Easing.cubic) }); }, [index, segment, offset, reduced]);
-  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: offset.value }] }));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: animationValue(offset, index * segment) }] }));
   const light = colors.light;
   const lime = tone === 'lime';
   return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', padding: 4, borderRadius: radii.pill, backgroundColor: light ? colors.soft1 : colors.card2, borderWidth: 1, borderColor: colors.c8Line }}>
@@ -76,8 +77,8 @@ function Reveal({ open, children }: { open: boolean; children: React.ReactNode }
   const [measured, setMeasured] = useState(0);
   const progress = useSharedValue(open ? 1 : 0);
   useEffect(() => { progress.value = reduced ? Number(open) : withTiming(Number(open), { duration: 240, easing: Easing.out(Easing.cubic) }); }, [open, progress, reduced]);
-  const outer = useAnimatedStyle(() => ({ height: measured * progress.value, opacity: progress.value }));
-  const inner = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - progress.value) * -6 }] }));
+  const outer = useAnimatedStyle(() => ({ height: measured * animationValue(progress, Number(open)), opacity: animationValue(progress, Number(open)) }));
+  const inner = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - animationValue(progress, Number(open))) * -6 }] }));
   return <Animated.View pointerEvents={open ? 'auto' : 'none'} style={[{ overflow: 'hidden' }, outer]}>
     <Animated.View style={[{ position: 'absolute', left: 0, right: 0 }, inner]} onLayout={event => { const next = event.nativeEvent.layout.height; if (Math.abs(next - measured) > 0.5) setMeasured(next); }}>{children}</Animated.View>
   </Animated.View>;

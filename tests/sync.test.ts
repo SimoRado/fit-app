@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { convexTest } from 'convex-test';
-import { migrations } from '../src/data/schema';
+import { accountDataTables, migrations } from '../src/data/schema';
 import { orderOutbox, upsertOrder, type OutboxRow, type SyncKind } from '../src/data/syncOrder';
 import { syncTables } from '../src/data/syncSchema';
 import { cloudUpsertSql } from '../src/data/syncSql';
+import { materializePausedDeletionIntents, withUserRequestedDeletion } from '../src/data/syncDeletionIntent';
 import schema from '../convex/schema';
 import { syncRecordFields } from '../convex/syncContract';
 import { api } from '../convex/_generated/api';
@@ -18,6 +19,21 @@ const modules = import.meta.glob('../convex/**/*.{ts,js}');
 const profile = { id: 'profile-1', name: 'A', birth_date: '1995-01-01', height_cm: 170, start_weight: 75, target_weight: null, experience: 'Beginner', fitness_goal: 'Health', growth_goals: '', language: 'en', completed_at: '2026-11-05T00:00:00.000Z' };
 const habit = { id: 'habit-1', owner_id: 'profile-1', name: 'Walk', description: '', category: 'Fitness', icon: '✓', frequency: 'daily', days: '', weekly_target: 3, start_date: '2026-11-05', archived: 0, reminder_time: null, created_at: '2026-11-05T00:00:00.000Z' };
 const op = (n: number) => n.toString(16).padStart(32, '0');
+
+function sqliteTx(db: DatabaseSync) {
+  return {
+    getAllAsync: async <T>(sql: string, ...args: (string | number | null)[]) => db.prepare(sql).all(...args) as T[],
+    getFirstAsync: async <T>(sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as T | undefined,
+    runAsync: async (sql: string, ...args: (string | number | null)[]) => { db.prepare(sql).run(...args); return { changes: 1, lastInsertRowId: 0 }; },
+  } as unknown as Parameters<typeof materializePausedDeletionIntents>[0];
+}
+function queueCurrentRows(db: DatabaseSync) {
+  for (const table of syncTables) {
+    const key = table.key.replaceAll('NEW.', '');
+    const condition = 'whenNew' in table ? `WHERE ${table.whenNew.replaceAll('NEW.', '')}` : '';
+    db.exec(`INSERT OR IGNORE INTO sync_outbox(kind,record_id,action,operation_id) SELECT '${table.name}',${key},'upsert',lower(hex(randomblob(16))) FROM ${table.name} ${condition};`);
+  }
+}
 
 describe('durable SQLite queue', () => {
   it('keeps every synchronized SQLite column in the strict server contract', () => {
@@ -54,6 +70,103 @@ describe('durable SQLite queue', () => {
     db.prepare('DELETE FROM habits WHERE id=?').run(habit.id);
     expect(db.prepare('SELECT action FROM sync_outbox WHERE kind=? AND record_id=?').get('habits', habit.id)?.action).toBe('delete');
     expect(db.prepare('SELECT action FROM sync_outbox WHERE kind=? AND record_id=?').get('habit_completions', `${habit.id}:2026-11-05`)?.action).toBe('delete');
+    db.close();
+  });
+
+  it('captures only explicit paused-backup deletes and materializes stable tombstones on resume', async () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys=OFF');
+    for (const migration of migrations) db.exec(migration);
+    db.prepare('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(profile));
+    db.prepare('INSERT INTO habits (id,owner_id,name,description,category,icon,frequency,days,weekly_target,start_date,archived,reminder_time,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(habit));
+    db.prepare('INSERT INTO habit_completions VALUES (?,?,?,?)').run('completion-1', habit.id, '2026-11-05', '2026-11-05T00:00:00.000Z');
+    db.prepare('INSERT INTO weights VALUES (?,?,?,?,?,?)').run('weight-1', profile.id, '2026-11-05', 75, '', '2026-11-05T00:00:00.000Z');
+    db.prepare('INSERT INTO sync_versions VALUES (?,?,?)').run('habits', habit.id, 3);
+    db.prepare('INSERT INTO sync_versions VALUES (?,?,?)').run('habit_completions', `${habit.id}:2026-11-05`, 4);
+    db.prepare('INSERT INTO sync_versions VALUES (?,?,?)').run('weights', 'weight-1', 7);
+    db.prepare('INSERT INTO sync_outbox VALUES (?,?,?,?,?)').run('weights', 'weight-1', 'upsert', op(99), 0);
+    db.exec("UPDATE sync_control SET choice='local' WHERE id=1");
+    const tx = sqliteTx(db);
+    db.exec('BEGIN IMMEDIATE');
+    await withUserRequestedDeletion(tx as never, async () => {
+      await tx.runAsync('DELETE FROM habit_completions WHERE habit_id=? AND day=?', habit.id, '2026-11-05');
+      await tx.runAsync('DELETE FROM habits WHERE id=?', habit.id);
+      await tx.runAsync('DELETE FROM weights WHERE id=?', 'weight-1');
+    });
+    db.exec('COMMIT');
+    const intents = db.prepare('SELECT kind,record_id,base_revision,operation_id FROM sync_delete_intents ORDER BY kind').all() as { kind: string; record_id: string; base_revision: number; operation_id: string }[];
+    expect(intents.map(item => [item.kind,item.record_id,item.base_revision])).toEqual([
+      ['habit_completions', `${habit.id}:2026-11-05`, 4], ['habits', habit.id, 3], ['weights', 'weight-1', 7],
+    ]);
+    const stableWeightDelete = intents.find(item => item.kind === 'weights')!.operation_id;
+    expect(db.prepare('SELECT count(*) AS n FROM sync_outbox').get()?.n).toBe(1); // The prior pending upsert only.
+
+    db.exec('BEGIN IMMEDIATE');
+    queueCurrentRows(db);
+    await materializePausedDeletionIntents(tx);
+    db.exec("UPDATE sync_control SET choice='enabled' WHERE id=1");
+    db.exec('COMMIT');
+    const queued = db.prepare('SELECT kind,record_id,action,operation_id FROM sync_outbox ORDER BY kind').all() as { kind: string; record_id: string; action: string; operation_id: string }[];
+    expect(queued).toContainEqual({ kind: 'weights', record_id: 'weight-1', action: 'delete', operation_id: stableWeightDelete });
+    expect(queued).toContainEqual({ kind: 'habits', record_id: habit.id, action: 'delete', operation_id: expect.any(String) });
+    expect(queued).toContainEqual({ kind: 'habit_completions', record_id: `${habit.id}:2026-11-05`, action: 'delete', operation_id: expect.any(String) });
+    db.exec('BEGIN IMMEDIATE');
+    await materializePausedDeletionIntents(tx);
+    db.exec('COMMIT');
+    expect((db.prepare("SELECT operation_id FROM sync_outbox WHERE kind='weights' AND record_id='weight-1'").get() as { operation_id: string }).operation_id).toBe(stableWeightDelete);
+    expect(db.prepare('SELECT count(*) AS n FROM sync_delete_intents').get()?.n).toBe(0);
+    db.close();
+  });
+
+  it('does not cloud-delete an unsynced record, a recreated row, a conflict, or rows removed by local reset/restore', async () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys=OFF');
+    for (const migration of migrations) db.exec(migration);
+    db.prepare('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(profile));
+    db.prepare('INSERT INTO weights VALUES (?,?,?,?,?,?)').run('unsynced-weight', profile.id, '2026-11-04', 74, '', '2026-11-04T00:00:00.000Z');
+    db.prepare('INSERT INTO sync_versions VALUES (?,?,?)').run('profile', profile.id, 5);
+    db.exec("UPDATE sync_control SET choice='local' WHERE id=1");
+    const tx = sqliteTx(db);
+    db.exec('BEGIN IMMEDIATE');
+    await withUserRequestedDeletion(tx as never, async () => {
+      await tx.runAsync('DELETE FROM weights WHERE id=?', 'unsynced-weight');
+      await tx.runAsync('DELETE FROM profile WHERE id=?', profile.id);
+    });
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT base_revision FROM sync_delete_intents').get()?.base_revision).toBe(5);
+    expect(db.prepare("SELECT count(*) AS n FROM sync_delete_intents WHERE kind='weights'").get()?.n).toBe(0);
+    // Recreate before consent resumes. This is an upsert, not an authorization to delete cloud data.
+    db.prepare('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(profile));
+    db.exec('BEGIN IMMEDIATE');
+    queueCurrentRows(db);
+    await materializePausedDeletionIntents(tx);
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT action FROM sync_outbox WHERE kind=? AND record_id=?').get('profile', profile.id)?.action).toBe('upsert');
+    expect(db.prepare('SELECT count(*) AS n FROM sync_delete_intents').get()?.n).toBe(0);
+
+    // A conflict copy is preserved; the deletion intent remains pending for explicit resolution.
+    db.exec("UPDATE sync_control SET choice='local' WHERE id=1");
+    db.exec('BEGIN IMMEDIATE');
+    await withUserRequestedDeletion(tx as never, async () => { await tx.runAsync('DELETE FROM profile WHERE id=?', profile.id); });
+    db.exec('COMMIT');
+    db.prepare('INSERT INTO sync_conflicts VALUES (?,?,?,?,?,?)').run('profile', profile.id, JSON.stringify(profile), 6, 0, Date.now());
+    db.exec('BEGIN IMMEDIATE');
+    await materializePausedDeletionIntents(tx);
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT count(*) AS n FROM sync_delete_intents').get()?.n).toBe(1);
+    expect(db.prepare('SELECT revision FROM sync_conflicts WHERE kind=? AND record_id=?').get('profile', profile.id)?.revision).toBe(6);
+
+    // Local reset and maintenance/restore deletes leave no deletion intent or tombstone.
+    db.exec("UPDATE sync_control SET choice='local' WHERE id=1; UPDATE sync_operation_context SET mode='maintenance' WHERE id=1");
+    for (const table of accountDataTables) db.exec(`DELETE FROM ${table}`);
+    expect(db.prepare('SELECT count(*) AS n FROM sync_delete_intents').get()?.n).toBe(0);
+    expect(db.prepare("SELECT count(*) AS n FROM sync_outbox WHERE action='delete'").get()?.n).toBe(0);
+    db.exec('BEGIN IMMEDIATE');
+    await tx.runAsync("UPDATE sync_operation_context SET mode='maintenance' WHERE id=1");
+    await tx.runAsync('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)', ...Object.values(profile));
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT count(*) AS n FROM sync_delete_intents').get()?.n).toBe(0);
+    expect(db.prepare('SELECT count(*) AS n FROM sync_outbox').get()?.n).toBe(0);
     db.close();
   });
 
@@ -159,11 +272,11 @@ describe('authenticated cloud sync', () => {
     await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     for (const [index, kind] of upsertOrder.entries()) {
       const record = records.get(kind)!;
-      expect(await user.mutation(api.sync.apply, { kind, clientId: record.id, payload: record.payload, expectedRevision: 0, operationId: op(100 + index) }), kind).toMatchObject({ status: 'applied', revision: 1 });
+      expect(await user.mutation(api.sync.apply, { kind, clientId: record.id, payload: record.payload, expectedRevision: 0, operationId: op(100 + index), expectedSubject: 'user_A' }), kind).toMatchObject({ status: 'applied', revision: 1 });
     }
     for (const [index, kind] of [...upsertOrder].reverse().entries()) {
       const record = records.get(kind)!;
-      expect(await user.mutation(api.sync.apply, { kind, clientId: record.id, payload: null, expectedRevision: 1, operationId: op(200 + index) }), kind).toMatchObject({ status: 'applied', revision: 2 });
+      expect(await user.mutation(api.sync.apply, { kind, clientId: record.id, payload: null, expectedRevision: 1, operationId: op(200 + index), expectedSubject: 'user_A' }), kind).toMatchObject({ status: 'applied', revision: 2 });
     }
     const page = await user.query(api.sync.page, { paginationOpts: { numItems: 100, cursor: null } });
     expect(page.page).toHaveLength(upsertOrder.length);
@@ -173,17 +286,17 @@ describe('authenticated cloud sync', () => {
     const t = convexTest(schema, modules);
     const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(21) });
+    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(21), expectedSubject: 'user_A' });
     const workout = { id: 'workout-1', owner_id: profile.id, name: 'Test', day: '2026-11-15', started_at: '2026-11-15T12:00:00.000Z', duration_min: null, notes: '', completed: 0, created_at: '2026-11-15T12:00:00.000Z', session_status: 'running', elapsed_seconds: 60, running_since_ms: 1794744000000, paused_since_ms: null, paused_seconds: 0, finished_at_ms: null };
-    expect(await user.mutation(api.sync.apply, { kind: 'workouts', clientId: workout.id, payload: JSON.stringify(workout), expectedRevision: 0, operationId: op(22) })).toMatchObject({ status: 'applied' });
+    expect(await user.mutation(api.sync.apply, { kind: 'workouts', clientId: workout.id, payload: JSON.stringify(workout), expectedRevision: 0, operationId: op(22), expectedSubject: 'user_A' })).toMatchObject({ status: 'applied' });
     const currentHabit = { ...habit, habit_type: 'boolean', target_value: 1, unit: '', increment: 1, reminder_enabled: 1, reminder_times: '["09:30"]', sort_order: 0 };
-    expect(await user.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(currentHabit), expectedRevision: 0, operationId: op(23) })).toMatchObject({ status: 'applied' });
+    expect(await user.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(currentHabit), expectedRevision: 0, operationId: op(23), expectedSubject: 'user_A' })).toMatchObject({ status: 'applied' });
     const food = { id: 'food-1', owner_id: profile.id, food_id: null, day: '2026-11-15', meal: 'lunch', name: 'Test food', grams: 100, kcal: 100, protein: 1, carbs: 20, fat: 1, kcal_100: 100, protein_100: 1, carbs_100: 20, fat_100: 1, created_at: '2026-11-15T12:00:00.000Z', catalog_food_id: 'fd_2dObzdqa6o2J' };
-    expect(await user.mutation(api.sync.apply, { kind: 'food_entries', clientId: food.id, payload: JSON.stringify(food), expectedRevision: 0, operationId: op(24) })).toMatchObject({ status: 'applied' });
+    expect(await user.mutation(api.sync.apply, { kind: 'food_entries', clientId: food.id, payload: JSON.stringify(food), expectedRevision: 0, operationId: op(24), expectedSubject: 'user_A' })).toMatchObject({ status: 'applied' });
   });
   it('rejects unauthenticated operations and isolates owners', async () => {
     const t = convexTest(schema, modules);
-    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(1) };
+    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(1), expectedSubject: 'user_A' };
     await expect(t.mutation(api.sync.apply, args)).rejects.toThrow('Authentication required');
     await expect(t.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).rejects.toThrow('Authentication required');
     const alice = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
@@ -192,32 +305,79 @@ describe('authenticated cloud sync', () => {
     await bob.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     await alice.mutation(api.sync.apply, args);
     expect((await bob.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).page).toHaveLength(0);
-    await expect(bob.mutation(api.sync.apply, { ...args, kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), operationId: op(2) })).rejects.toThrow('Parent record is not synchronized');
+    expect(await bob.mutation(api.sync.apply, { ...args, kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), operationId: op(2), expectedSubject: 'user_B' })).toMatchObject({ status: 'rejected', code: 'dependency' });
   });
 
   it('retries idempotently, detects stale edits and protects deletion conflicts', async () => {
     const t = convexTest(schema, modules);
     const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(3) };
+    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(3), expectedSubject: 'user_A' };
     expect(await user.mutation(api.sync.apply, args)).toEqual({ status: 'applied', revision: 1 });
     expect(await user.mutation(api.sync.apply, args)).toEqual({ status: 'applied', revision: 1 });
-    await expect(user.mutation(api.sync.apply, { ...args, payload: JSON.stringify({ ...profile, name: 'Changed under same operation ID' }) })).rejects.toThrow('Operation ID reused');
-    expect((await user.mutation(api.sync.apply, { ...args, payload: JSON.stringify({ ...profile, name: 'Other' }), operationId: op(4) })).status).toBe('conflict');
-    expect(await user.mutation(api.sync.apply, { ...args, payload: null, expectedRevision: 1, operationId: op(5) })).toEqual({ status: 'applied', revision: 2 });
-    expect((await user.mutation(api.sync.apply, { ...args, expectedRevision: 1, operationId: op(6) })).status).toBe('conflict');
+    expect(await user.mutation(api.sync.apply, { ...args, payload: JSON.stringify({ ...profile, name: 'Changed under same operation ID' }) })).toMatchObject({ status: 'rejected', code: 'operation_id_reused' });
+    expect((await user.mutation(api.sync.apply, { ...args, payload: JSON.stringify({ ...profile, name: 'Other' }), operationId: op(4), expectedSubject: 'user_A' })).status).toBe('conflict');
+    expect(await user.mutation(api.sync.apply, { ...args, payload: null, expectedRevision: 1, operationId: op(5), expectedSubject: 'user_A' })).toEqual({ status: 'applied', revision: 2 });
+    expect((await user.mutation(api.sync.apply, { ...args, expectedRevision: 1, operationId: op(6), expectedSubject: 'user_A' })).status).toBe('conflict');
+  });
+
+  it('preserves a newer remote revision when a paused-backup deletion resumes', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
+    await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(410), expectedSubject: 'user_A' });
+    const remote = { ...profile, name: 'Changed on another device' };
+    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(remote), expectedRevision: 1, operationId: op(411), expectedSubject: 'user_A' });
+    expect(await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: null, expectedRevision: 1, operationId: op(412), expectedSubject: 'user_A' })).toEqual({ status: 'conflict', revision: 2 });
+    const cloud = await user.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } });
+    expect(JSON.parse(cloud.page.find(row => row.kind === 'profile')!.payload!)).toMatchObject({ name: 'Changed on another device' });
+    const state = await user.query(api.sync.changes, { expectedSubject: 'user_A', afterSequence: 0, watermark: 2 });
+    expect(state.events).toHaveLength(2);
+    expect(state.events.every(event => event.kind === 'profile' && event.clientId === profile.id && event.payload === JSON.stringify(remote) && event.revision === 2 && !event.deleted)).toBe(true);
+  });
+
+  it('paginates repeated changes to one record across sequence pages without skipping the final state', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
+    await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    let revision = 0;
+    for (let index = 0; index < 55; index++) {
+      const next = { ...profile, name: `Update ${index}` };
+      const result = await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(next), expectedRevision: revision, operationId: op(1000 + index), expectedSubject: 'user_A' });
+      if (result.status !== 'applied') throw Error(`Unexpected apply result: ${result.status}`);
+      revision = result.revision;
+    }
+    const removed = await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: null, expectedRevision: revision, operationId: op(1060), expectedSubject: 'user_A' });
+    if (removed.status !== 'applied') throw Error(`Unexpected delete result: ${removed.status}`);
+    revision = removed.revision;
+    const final = { ...profile, name: 'Restored after delete' };
+    const restored = await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(final), expectedRevision: revision, operationId: op(1061), expectedSubject: 'user_A' });
+    if (restored.status !== 'applied') throw Error(`Unexpected restore result: ${restored.status}`);
+    const restoredRevision = restored.revision;
+    const watermark = (await user.query(api.sync.startSnapshot, { expectedSubject: 'user_A' })).watermark;
+    expect(watermark).toBe(57);
+    const first = await user.query(api.sync.changes, { expectedSubject: 'user_A', afterSequence: 0, watermark });
+    expect(first.events).toHaveLength(50);
+    expect(first.nextSequence).toBe(50);
+    expect(first.done).toBe(false);
+    expect(first.events.every(event => event.revision === restoredRevision && event.payload === JSON.stringify(final) && !event.deleted)).toBe(true);
+    const second = await user.query(api.sync.changes, { expectedSubject: 'user_A', afterSequence: first.nextSequence, watermark });
+    expect(second.events).toHaveLength(7);
+    expect(second.nextSequence).toBe(watermark);
+    expect(second.done).toBe(true);
+    expect(second.events.every(event => event.revision === restoredRevision && event.payload === JSON.stringify(final) && !event.deleted)).toBe(true);
   });
 
   it('deduplicates completion events by parent and day', async () => {
     const t = convexTest(schema, modules);
     const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(7) });
-    await user.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: op(8) });
+    await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(7), expectedSubject: 'user_A' });
+    await user.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: op(8), expectedSubject: 'user_A' });
     const event = { id: 'device-a', habit_id: habit.id, day: '2026-11-05', created_at: '2026-11-05T00:00:00.000Z' };
     const id = `${habit.id}:${event.day}`;
-    expect(await user.mutation(api.sync.apply, { kind: 'habit_completions', clientId: id, payload: JSON.stringify(event), expectedRevision: 0, operationId: op(9) })).toEqual({ status: 'applied', revision: 1 });
-    expect(await user.mutation(api.sync.apply, { kind: 'habit_completions', clientId: id, payload: JSON.stringify({ ...event, id: 'device-b' }), expectedRevision: 0, operationId: op(10) })).toEqual({ status: 'applied', revision: 1 });
+    expect(await user.mutation(api.sync.apply, { kind: 'habit_completions', clientId: id, payload: JSON.stringify(event), expectedRevision: 0, operationId: op(9), expectedSubject: 'user_A' })).toEqual({ status: 'applied', revision: 1 });
+    expect(await user.mutation(api.sync.apply, { kind: 'habit_completions', clientId: id, payload: JSON.stringify({ ...event, id: 'device-b' }), expectedRevision: 0, operationId: op(10), expectedSubject: 'user_A' })).toEqual({ status: 'applied', revision: 1 });
   });
   it('queues measured progress only with consent and protects its cloud owner', async () => {
     const db = new DatabaseSync(':memory:');
@@ -237,9 +397,9 @@ describe('authenticated cloud sync', () => {
     const bob = t.withIdentity({ subject: 'user_B', issuer: 'https://clerk.example' });
     await alice.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     await bob.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
-    await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(11) });
-    await alice.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: op(12) });
-    await expect(bob.mutation(api.sync.apply, { kind: 'habit_progress', clientId: progress.id, payload: JSON.stringify(progress), expectedRevision: 0, operationId: op(13) })).rejects.toThrow('Parent record is not synchronized');
-    expect(await alice.mutation(api.sync.apply, { kind: 'habit_progress', clientId: progress.id, payload: JSON.stringify(progress), expectedRevision: 0, operationId: op(14) })).toEqual({ status: 'applied', revision: 1 });
+    await alice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(11), expectedSubject: 'user_A' });
+    await alice.mutation(api.sync.apply, { kind: 'habits', clientId: habit.id, payload: JSON.stringify(habit), expectedRevision: 0, operationId: op(12), expectedSubject: 'user_A' });
+    expect(await bob.mutation(api.sync.apply, { kind: 'habit_progress', clientId: progress.id, payload: JSON.stringify(progress), expectedRevision: 0, operationId: op(13), expectedSubject: 'user_B' })).toMatchObject({ status: 'rejected', code: 'dependency' });
+    expect(await alice.mutation(api.sync.apply, { kind: 'habit_progress', clientId: progress.id, payload: JSON.stringify(progress), expectedRevision: 0, operationId: op(14), expectedSubject: 'user_A' })).toEqual({ status: 'applied', revision: 1 });
   });
 });

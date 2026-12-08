@@ -1,3 +1,4 @@
+import { animationValue } from '../../ui/animationValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router';
@@ -35,18 +36,18 @@ function AnimatedTab({ title, icon, selected, layout, palette, activeText, activ
   }, [progress, reduced, selected]);
   const { inactiveWidth, activeWidth, labelMaxWidth, iconSize, fontSize } = layout;
   const tabStyle = useAnimatedStyle(() => ({
-    width: interpolate(progress.value, [0, 1], [inactiveWidth, activeWidth]),
-    gap: interpolate(progress.value, [0, 1], [0, 6]),
-    transform: [{ scale: pressed.value }],
+    width: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [inactiveWidth, activeWidth]),
+    gap: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 6]),
+    transform: [{ scale: animationValue(pressed, 1) }],
   }));
   // Lotus `.tabs .tab.on`: the candy gradient pill fades in under the icon and label.
-  const fillStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const fillStyle = useAnimatedStyle(() => ({ opacity: animationValue(progress, selected ? 1 : 0) }));
   const labelStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    maxWidth: interpolate(progress.value, [0, 1], [0, labelMaxWidth]),
+    opacity: animationValue(progress, selected ? 1 : 0),
+    maxWidth: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, labelMaxWidth]),
     // Space between the icon and the selected label; collapses with the label.
-    marginStart: interpolate(progress.value, [0, 1], [0, 7]),
-    transform: [{ translateX: interpolate(progress.value, [0, 1], [-5, 0]) }],
+    marginStart: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 7]),
+    transform: [{ translateX: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [-5, 0]) }],
   }));
   return <Animated.View style={[{ height: '100%', borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }, selected ? { boxShadow: `0px 8px 20px -6px ${palette.candyGlow}` } : null, tabStyle]}>
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: radii.pill }, candyStyle(palette, 'none'), fillStyle]}/>

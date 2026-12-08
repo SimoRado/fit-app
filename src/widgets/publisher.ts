@@ -8,8 +8,11 @@ import type { Appearance, Style } from '../ui/theme';
 import type { Language } from '../core/types';
 import { buildWidgetSnapshots, nextLocalMidnight, staleForTomorrow, validateSnapshots } from './model';
 import { WidgetTimelineController, type TimelineWidgets } from './publishGate';
+import { widgetDiagnostic } from './diagnostics';
 
 let native: TimelineWidgets | null | undefined;
+const nativeNames = ['nutrition', 'habits', 'workout', 'motivation'] as const;
+type RecoverableWidget = TimelineWidgets['nutrition'] & { retry?: () => void };
 
 /** Same clock rule as the Habits screen (`WheelTimePicker.deviceUses12h`), kept local so this module stays light. */
 function deviceUses12h() {
@@ -20,33 +23,68 @@ function deviceUses12h() {
 export function nativeWidgets(): TimelineWidgets | null {
   if (Platform.OS !== 'ios' || Constants.appOwnership === 'expo') return null;
   if (native !== undefined) return native;
-  try {
-    // Metro must not evaluate native widget modules on Android, web, Expo Go or old dev clients.
-    native = {
+  // Each module owns its constructor failure/recovery; retain every healthy family.
+  const loaders = {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      nutrition: require('./NutritionWidget').default,
+      nutrition: () => require('./NutritionWidget').default as RecoverableWidget,
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      habits: require('./HabitsWidget').default,
+      habits: () => require('./HabitsWidget').default as RecoverableWidget,
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      workout: require('./WorkoutWidget').default,
+      workout: () => require('./WorkoutWidget').default as RecoverableWidget,
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      motivation: require('./MotivationWidget').default,
-    } as TimelineWidgets;
-  } catch { native = null; }
+      motivation: () => require('./MotivationWidget').default as RecoverableWidget,
+  };
+  const widgets = {} as TimelineWidgets;
+  for (const kind of nativeNames) {
+    try { widgets[kind] = loaders[kind](); }
+    catch {
+      widgetDiagnostic(kind, 'module-load-failed');
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        widgets[kind] = require('./registration').neutralWidget(`Cubyfit${kind[0].toUpperCase()}${kind.slice(1)}`) as RecoverableWidget;
+      } catch {
+        widgets[kind] = {
+          updateTimeline: () => { throw Error('Widget native module unavailable'); },
+          updateSnapshot: () => { widgetDiagnostic(kind, 'cleanup-unavailable'); throw Error('Widget cleanup unavailable'); },
+        };
+      }
+    }
+  }
+  native = widgets;
   return native;
+}
+
+/** One bounded retry per foreground, with a one-minute cooldown and three attempts per module. */
+export function retryWidgetInitialization() {
+  const widgets = nativeWidgets();
+  if (widgets) for (const kind of nativeNames) (widgets[kind] as RecoverableWidget).retry?.();
 }
 
 type AccountContext = { userId: string; profileId: string; language: Language; style: Style; appearance: Appearance; isPremium: boolean };
 const controller = new WidgetTimelineController();
 let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingContext: AccountContext | null = null;
+let failedCleanup: string | null | undefined;
 /** Call before selecting another account or signing out. Invalidates every in-flight read. */
 export function invalidateWidgetAccount(expectedUser?: string) {
-  if (expectedUser && controller.gate.activeUser !== expectedUser) return Promise.resolve();
+  if (expectedUser && controller.gate.activeUser && controller.gate.activeUser !== expectedUser) return Promise.resolve();
+  if (expectedUser && getLocalAccount() && getLocalAccount() !== expectedUser) return Promise.resolve();
   pendingContext = null;
   if (pendingTimer) clearTimeout(pendingTimer);
   pendingTimer = null;
-  return controller.invalidate(expectedUser, nativeWidgets()).catch(() => undefined);
+  return controller.invalidate(expectedUser, nativeWidgets(), getLocalAccount()).then(() => {
+    failedCleanup = undefined;
+  }).catch(error => {
+    failedCleanup = expectedUser ?? null;
+    widgetDiagnostic('all', 'cleanup-failed');
+    throw error;
+  });
+}
+
+/** Retry a failed native neutralization after the app returns to the foreground. */
+export function retryFailedWidgetCleanup() {
+  if (failedCleanup === undefined) return Promise.resolve();
+  return invalidateWidgetAccount(failedCleanup ?? undefined);
 }
 
 export function activateWidgetAccount(userId: string) {
@@ -54,7 +92,7 @@ export function activateWidgetAccount(userId: string) {
   pendingContext = null;
   if (pendingTimer) clearTimeout(pendingTimer);
   pendingTimer = null;
-  controller.activate(userId, nativeWidgets());
+  void controller.activate(userId, nativeWidgets()).catch(() => widgetDiagnostic('all', 'cleanup-failed'));
 }
 
 export function scheduleWidgetPublish(context: AccountContext) {
@@ -65,7 +103,7 @@ export function scheduleWidgetPublish(context: AccountContext) {
     pendingTimer = null;
     const next = pendingContext;
     pendingContext = null;
-    if (next) void publishNow(next).catch(() => undefined);
+    if (next) void publishNow(next).catch(() => { widgetDiagnostic('all', 'snapshot-read-or-publish-failed'); });
   }, 220);
 }
 

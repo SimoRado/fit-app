@@ -109,7 +109,7 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
 
   it('Train keeps routine start, the in-progress session and rest days', () => {
     const train = source('src/app/(tabs)/workouts.tsx');
-    expect(train).toContain("params: { routine: routine.id }");
+    expect(train).toContain("params: { routine: routine.id, launch: issueWorkoutLaunchIntent(profile.id, routine.id) }");
     expect(train).toContain('<WorkoutInProgressCard');
     // Rest today / Undo rest day: one-off rest via rest_days, a weekly rest skipped for today only.
     expect(train).toContain("todayPlan.oneOff ? saveSchedule({ rest: { day: today, on: false } }) : saveDay(today, { kind: 'none' })");

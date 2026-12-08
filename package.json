@@ -55,6 +55,18 @@
     "typescript": "~6.0.3",
     "vitest": "^5.1.0"
   },
+  "overrides": {
+    "ws@^7.0.0": "7.5.14",
+    "convex": {
+      "ws": "8.23.1"
+    },
+    "@sentry/bundler-plugins": {
+      "glob": "14.0.6"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "11.0.10"
+    }
+  },
   "scripts": {
     "start": "expo start",
     "dev:android": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-android-dev.ps1",

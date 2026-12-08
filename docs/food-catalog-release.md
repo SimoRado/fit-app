@@ -26,7 +26,9 @@ together.
    OpenNutrition and Open Food Facts attributions wherever food data appears,
    in the app store listing, and on any website or marketing material.
 2. Confirm the approved HTTPS origin for the authenticated Cloudflare Catalog
-   Gateway. Do not configure the app to use an R2 public URL directly.
+   Gateway. Production uses `https://catalog.cubyfit.app` on the
+   `cubyfit-catalog-gateway-production` Worker route. Do not configure the app
+   to use an R2 public URL directly.
 3. Add the approved HTTPS origin to a copy of the manifest:
 
 ```powershell
@@ -48,8 +50,10 @@ application/gzip`) without `Content-Encoding: gzip` for a future optional
 catalog update flow. Versioned files receive an immutable cache policy. Publish
 the manifest last, after the object and license notices have been checked.
 
-Configure `EXPO_PUBLIC_CATALOG_GATEWAY_URL` only for a future explicit catalog
-update flow. Normal nutrition startup and food search never request the
+The EAS production environment has been set to
+`EXPO_PUBLIC_CATALOG_GATEWAY_URL=https://catalog.cubyfit.app`; development is
+unchanged. The gateway URL is used only for a future explicit catalog update
+flow. Normal nutrition startup and food search never request the
 manifest, Worker, R2, or Clerk. The app does not read a direct R2 manifest URL
 or use a public download fallback. R2 upload keys must never enter the app or
 `EXPO_PUBLIC_*` configuration.
@@ -65,7 +69,8 @@ configures `EXPO_PUBLIC_CATALOG_GATEWAY_URL`; `EXPO_PUBLIC_CATALOG_MANIFEST_URL`
 is not used. The R2 `r2.dev` object URL remains a direct public-access bypass
 until the bucket setting is disabled after successful device validation. The
 `r2.dev` endpoint is rate-limited and is not the production distribution
-address. Set a production Worker custom-domain URL before release.
+address. Before disabling it, complete the authenticated production transfer,
+resume, checksum, and invalid-token procedure in `docs/catalog-security.md`.
 
 The v4 manifest is immutable. Publish a new versioned manifest for future
 catalog updates and change the configured manifest URL only after verifying

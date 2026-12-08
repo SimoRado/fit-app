@@ -109,26 +109,26 @@ describe('nutrition SQLite migration and queue', () => {
 describe('nutrition Convex ownership', () => {
   it('requires Clerk identity, validates parent ownership and deduplicates retries', async () => {
     const t = convexTest(cloudSchema, modules);
-    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(100) };
+    const args = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(100), expectedSubject: 'nutrition_A' };
     await expect(t.mutation(api.sync.apply, args)).rejects.toThrow('Authentication required');
     const a = t.withIdentity({ subject: 'nutrition_A', issuer: 'https://clerk.example' });
     const b = t.withIdentity({ subject: 'nutrition_B', issuer: 'https://clerk.example' });
     await a.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     await b.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
     await a.mutation(api.sync.apply, args);
-    const foodArgs = { kind: 'custom_foods' as const, clientId: food.id, payload: JSON.stringify(food), expectedRevision: 0, operationId: op(101) };
-    await expect(b.mutation(api.sync.apply, foodArgs)).rejects.toThrow('Parent record is not synchronized');
+    const foodArgs = { kind: 'custom_foods' as const, clientId: food.id, payload: JSON.stringify(food), expectedRevision: 0, operationId: op(101), expectedSubject: 'nutrition_A' };
+    await expect(b.mutation(api.sync.apply, foodArgs)).rejects.toThrow('Sync account mismatch');
     expect(await a.mutation(api.sync.apply, foodArgs)).toEqual({ status: 'applied', revision: 1 });
     expect(await a.mutation(api.sync.apply, foodArgs)).toEqual({ status: 'applied', revision: 1 });
     const measure = { unit: 'mL', quantity: 250, servingName: 'mL', servingQuantity: 250, servingGrams: 260 };
     const preference = { key: `custom-food-unit:${food.id}`, value: JSON.stringify(measure) };
-    const measureArgs = { kind: 'preferences' as const, clientId: preference.key, payload: JSON.stringify(preference), expectedRevision: 0, operationId: op(104) };
+    const measureArgs = { kind: 'preferences' as const, clientId: preference.key, payload: JSON.stringify(preference), expectedRevision: 0, operationId: op(104), expectedSubject: 'nutrition_A' };
     expect(await a.mutation(api.sync.apply, measureArgs)).toEqual({ status: 'applied', revision: 1 });
     expect((await b.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).page).toHaveLength(0);
-    const entryArgs = { kind: 'food_entries' as const, clientId: entry.id, payload: JSON.stringify(entry), expectedRevision: 0, operationId: op(102) };
+    const entryArgs = { kind: 'food_entries' as const, clientId: entry.id, payload: JSON.stringify(entry), expectedRevision: 0, operationId: op(102), expectedSubject: 'nutrition_A' };
     expect(await a.mutation(api.sync.apply, entryArgs)).toEqual({ status: 'applied', revision: 1 });
     const { catalog_food_id: _unused, ...legacyEntry } = { ...entry, id: 'legacy-entry' };
-    expect(await a.mutation(api.sync.apply, { kind: 'food_entries', clientId: legacyEntry.id, payload: JSON.stringify(legacyEntry), expectedRevision: 0, operationId: op(103) })).toEqual({ status: 'applied', revision: 1 });
+    expect(await a.mutation(api.sync.apply, { kind: 'food_entries', clientId: legacyEntry.id, payload: JSON.stringify(legacyEntry), expectedRevision: 0, operationId: op(103), expectedSubject: 'nutrition_A' })).toEqual({ status: 'applied', revision: 1 });
     expect((await b.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).page).toHaveLength(0);
   });
 });

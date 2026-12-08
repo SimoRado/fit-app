@@ -8,7 +8,7 @@ import { adultAdEligible } from '../src/services/adAgeEligibility';
 
 const MINUTE = 60_000;
 const permitted: ConsentResult = { canRequestAds: true, privacyOptionsRequired: false };
-const free = { ready: true, loading: false, busy: false, error: null, activeEntitlementCount: 0 };
+const free = { ready: true, loading: false, busy: false, refreshFailed: false, isPremium: false, decision: 'verified-inactive' as const };
 const freeScreen = { eligibility: 'free' as const, safeScreen: true, foreground: true };
 
 class FakeAd implements InterstitialHandle {
@@ -104,12 +104,15 @@ describe('AdMob runtime and entitlement gates', () => {
 
   it('keeps active entitlements ad-free through purchase, restore, loading, and errors', () => {
     expect(adEligibility(free)).toBe('free');
-    expect(adEligibility({ ...free, activeEntitlementCount: 1 })).toBe('premium');
-    expect(adEligibility({ ...free, activeEntitlementCount: 1, loading: true })).toBe('premium');
+    expect(adEligibility({ ...free, isPremium: true, decision: 'verified-active' })).toBe('premium');
+    expect(adEligibility({ ...free, isPremium: true, decision: 'verified-active', loading: true })).toBe('premium');
     expect(adEligibility({ ...free, busy: true })).toBe('unresolved');
     expect(adEligibility({ ...free, ready: false })).toBe('unresolved');
-    expect(adEligibility({ ...free, activeEntitlementCount: 0 })).toBe('free');
+    expect(adEligibility({ ...free, isPremium: false, decision: 'verified-inactive' })).toBe('free');
     expect(adEligibility({ ...free, ready: false })).toBe('unresolved');
+    expect(adEligibility({ ...free, decision: 'verification-failed' })).toBe('unresolved');
+    expect(adEligibility({ ...free, decision: 'not-requested' })).toBe('unresolved');
+    expect(adEligibility({ ...free, refreshFailed: true })).toBe('unresolved');
   });
 });
 

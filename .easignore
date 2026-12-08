@@ -1,0 +1,104 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+dist-android/
+dist-ios/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env.*
+!.env.example
+.env*.local
+
+# local databases and exports
+*.db
+!assets/foods-starter-v4.db
+*.sqlite
+*.sqlite3
+/build/catalog/
+/opennutrition_foods.tsv
+/build-catalog-*-run.txt
+/build-catalog-run.txt
+/.r2-tools/
+scripts/__pycache__/
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# Clerk CLI temporary credentials
+.clerk-dev.env
+
+# Local Android build artifacts
+builds/
+*.apk
+
+# User-provided source archive contains separately licensed media; only the
+# generated metadata in src/data/catalog belongs in the app bundle.
+/exercises-dataset-main/
+
+# Generated Expo exports
+.expo-auth-android/
+.expo-motion-android-export/
+.expo-motion-ios-export/
+.expo-nutrition-android/
+.expo-nutrition-ios/
+.expo-v4-android/
+.expo-v4-ios/
+
+# Local Android builds
+builds/
+*.apk
+*.aab
+
+# Generated Expo exports
+.expo-*-android/
+.expo-*-ios/
+.expo-*-android-export/
+.expo-*-ios-export/
+
+# Additional EAS upload exclusions; keep all .gitignore rules above.
+/CUBYFIT_SECURITY_*.md
+/*_REPORT.md
+/PRIVACY_POLICY_DRAFT.md
+/ACCOUNT_DELETION_SECURITY.md
+/DATA_PRIVACY.md
+/tests/
+/cloudflare/
+/build/
+/coverage/
+/tmp/
+/temp/
+*.log

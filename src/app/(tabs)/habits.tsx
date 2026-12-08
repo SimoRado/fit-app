@@ -1,3 +1,4 @@
+import { animationValue } from '../../ui/animationValue';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -379,7 +380,7 @@ function Segment({ value }: { value: number }) {
   const reduced = useReducedMotion();
   const fill = useSharedValue(value);
   useEffect(() => { fill.value = reduced ? value : withTiming(value, { duration: 280 }); }, [fill, value, reduced]);
-  const style = useAnimatedStyle(() => ({ width: `${fill.value * 100}%` }));
+  const style = useAnimatedStyle(() => ({ width: `${animationValue(fill, value) * 100}%` }));
   return <View style={{ flex: 1, height: 5, borderRadius: 3, overflow: 'hidden', backgroundColor: p.qTrack }}>
     <Animated.View style={[{ height: '100%', borderRadius: 3, backgroundColor: p.g1 }, style]}/>
   </View>;
@@ -404,7 +405,7 @@ const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio,
   const fill = useSharedValue(done ? 1 : 0);
   const primaryTrace = useRef<InteractionTrace | null>(null);
   useEffect(() => { fill.value = reduced ? Number(done) : withTiming(Number(done), { duration: 220 }); }, [done, fill, reduced]);
-  const capsuleStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(fill.value, [0, 1], [colors.soft, colors.solid]) }));
+  const capsuleStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(animationValue(fill, Number(done)), [0, 1], [colors.soft, colors.solid]) }));
   const sub = time ? (left !== null ? `${left} min left` : scheduleLine(time, duration, hour12)) : frequencyLabel(habit);
   const amount = quantity ? amountLabel(habit, progress) : null;
   // Taller capsule only when a real duration is stored (references 7: Read 20 min, Study 1 h).
@@ -449,8 +450,8 @@ function ProgressCheck({ ratio, done, quantity, enabled, solid, ink }: { ratio: 
   const full = useSharedValue(done ? 1 : 0);
   useEffect(() => { ring.value = reduced ? ratio : withTiming(ratio, { duration: 320 }); }, [ratio, reduced, ring]);
   useEffect(() => { full.value = reduced ? Number(done) : withTiming(Number(done), { duration: 200 }); }, [done, full, reduced]);
-  const ringProps = useAnimatedProps(() => ({ strokeDashoffset: CIRC * (1 - ring.value) }));
-  const fillStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(full.value, [0, 1], ['rgba(0,0,0,0)', solid]), transform: [{ scale: 0.92 + 0.08 * full.value }] }));
+  const ringProps = useAnimatedProps(() => ({ strokeDashoffset: CIRC * (1 - animationValue(ring, ratio)) }));
+  const fillStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(animationValue(full, Number(done)), [0, 1], ['rgba(0,0,0,0)', solid]), transform: [{ scale: 0.92 + 0.08 * animationValue(full, Number(done)) }] }));
   return <View style={{ width: RING, height: RING, opacity: enabled ? 1 : 0.4 }}>
     {/* Decorative SVG layers must never become the native hit-test target. On iOS an
         absolutely positioned react-native-svg view can otherwise consume the tap

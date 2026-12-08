@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
-import { mutation, query, type MutationCtx } from './_generated/server';
+import { internal } from './_generated/api';
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { day, requireOwner, timestamp } from './security';
 import { historySnapshotWins, kinds, syncRecordFields, type Kind } from './syncContract';
 
@@ -98,73 +99,262 @@ function validHistoryDay(row: Record<string, unknown>) {
   if (eligible !== items.length || completed !== done || percent > 100 || Math.abs(percent - (eligible ? completed / eligible * 100 : 0)) > 0.001) throw Error('Invalid habit history');
 }
 
-async function ownedRecord(ctx: MutationCtx, owner: string, kind: Kind, clientId: string) {
+async function ownedRecord(ctx: Pick<MutationCtx | QueryCtx, 'db'>, owner: string, kind: Kind, clientId: string) {
   return ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', kind).eq('clientId', clientId)).unique();
 }
 
-export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.union(v.string(), v.null()), expectedRevision: v.number(), operationId: v.string() }, handler: async (ctx, args) => {
+const MAX_RECORDS = 100_000;
+const MAX_LIVE_BYTES = 100 * 1024 * 1024;
+const MAX_OPERATION_RECEIPTS = 500_000;
+const MAX_PAYLOAD_CHARS = 20_000;
+const RATE_BURST = 200;
+const RATE_PER_MS = 20 / 1000;
+const PAGE_LIMIT = 50;
+
+function utf8Bytes(value: string) { return new TextEncoder().encode(value).length; }
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  const object = value as Record<string, unknown>;
+  return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${canonical(object[key])}`).join(',')}}`;
+}
+async function operationFingerprint(kind: Kind, clientId: string, payload: string | null, expectedRevision: number) {
+  const semanticPayload = payload === null ? null : JSON.parse(payload) as unknown;
+  const input = new TextEncoder().encode(canonical([kind, clientId, semanticPayload, expectedRevision]));
+  const digest = await crypto.subtle.digest('SHA-256', input);
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+async function syncStateForOwner(ctx: MutationCtx, owner: string) {
+  return ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+}
+async function ensureBoundOwner(ctx: Pick<QueryCtx | MutationCtx, 'auth' | 'db'>, expectedSubject: string) {
+  if (!expectedSubject || expectedSubject.length > 255) throw Error('Sync protocol upgrade required');
   const owner = await requireOwner(ctx);
-  if (!args.clientId || args.clientId.length > 200 || !/^[0-9a-f]{32}$/.test(args.operationId) || !Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 0) throw Error('Invalid sync operation');
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || identity.subject !== expectedSubject) throw Error('Sync account mismatch');
+  return owner;
+}
+const initialState = (owner: string, now: number) => ({ owner, initialized: false, initializationCursor: null as string | null, initializingOperations: false, liveRecords: 0, liveBytes: 0, operationCount: 0, sequence: 0, rateTokens: RATE_BURST, rateUpdatedAt: now });
+
+/** Existing cloud rows are counted once in bounded batches before writes can proceed. */
+export const initializeUsageBatch = internalMutation({ args: { stateId: v.id('syncState') }, handler: async (ctx, { stateId }) => {
+  const state = await ctx.db.get(stateId);
+  if (!state || state.initialized) return;
+  const deletion = await ctx.db.query('deletionJobs').withIndex('by_owner', q => q.eq('owner', state.owner)).first();
+  if (deletion) return;
+  if (!state.initializingOperations) {
+    const page = await ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', state.owner)).paginate({ cursor: state.initializationCursor ?? null, numItems: 100 });
+    let liveRecords = 0, liveBytes = 0;
+    for (const row of page.page) if (!row.deleted && typeof row.payload === 'string') { liveRecords++; liveBytes += utf8Bytes(row.payload); }
+    await ctx.db.patch(stateId, {
+      liveRecords: state.liveRecords + liveRecords, liveBytes: state.liveBytes + liveBytes,
+      initialized: false, initializingOperations: page.isDone, initializationCursor: page.isDone ? null : page.continueCursor,
+    });
+    await ctx.scheduler.runAfter(0, internal.sync.initializeUsageBatch, { stateId });
+    return;
+  }
+  const page = await ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', state.owner)).paginate({ cursor: state.initializationCursor ?? null, numItems: 100 });
+  await ctx.db.patch(stateId, {
+    operationCount: (state.operationCount ?? 0) + page.page.length,
+    initialized: page.isDone,
+    initializationCursor: page.isDone ? undefined : page.continueCursor,
+  });
+  if (!page.isDone) await ctx.scheduler.runAfter(0, internal.sync.initializeUsageBatch, { stateId });
+} });
+
+export const ensureReady = mutation({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+  const owner = await ensureBoundOwner(ctx, expectedSubject);
+  let state = await syncStateForOwner(ctx, owner);
+  if (!state) {
+    const [hasExistingRows, hasExistingOperations] = await Promise.all([
+      ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).first(),
+      ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).first(),
+    ]);
+    const hasExistingData = Boolean(hasExistingRows || hasExistingOperations);
+    const stateId = await ctx.db.insert('syncState', { ...initialState(owner, Date.now()), initialized: !hasExistingData });
+    if (hasExistingData) {
+      await ctx.scheduler.runAfter(0, internal.sync.initializeUsageBatch, { stateId });
+      return { ready: false as const, retryAfterMs: 2_000 };
+    }
+    state = await ctx.db.get(stateId);
+  }
+  if (!state) throw Error('Sync usage state is unavailable');
+  if (!state.initialized) return { ready: false as const, retryAfterMs: 2_000 };
+  return { ready: true as const };
+} });
+
+type ApplyArgs = { kind: Kind; clientId: string; payload: string | null; expectedRevision: number; operationId: string; expectedSubject?: string };
+export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.union(v.string(), v.null()), expectedRevision: v.number(), operationId: v.string(), expectedSubject: v.optional(v.string()) }, handler: async (ctx, args: ApplyArgs) => {
+  const owner = await requireOwner(ctx);
+  // Old clients remain schema-compatible but cannot write under an unbound account context.
+  if (!args.expectedSubject) throw Error('Sync protocol upgrade required');
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || identity.subject !== args.expectedSubject) throw Error('Sync account mismatch');
+  let state = await syncStateForOwner(ctx, owner);
+  if (!state) {
+    const [hasExistingRows, hasExistingOperations] = await Promise.all([
+      ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).first(),
+      ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).first(),
+    ]);
+    if (hasExistingRows || hasExistingOperations) {
+      const stateId = await ctx.db.insert('syncState', initialState(owner, Date.now()));
+      await ctx.scheduler.runAfter(0, internal.sync.initializeUsageBatch, { stateId });
+      return { status: 'initializing' as const, retryAfterMs: 2_000 };
+    }
+    const stateId = await ctx.db.insert('syncState', { ...initialState(owner, Date.now()), initialized: true });
+    state = await ctx.db.get(stateId);
+  }
+  if (!state) throw Error('Sync usage state is unavailable');
+  if (!state.initialized) return { status: 'initializing' as const, retryAfterMs: 2_000 };
+
+  const now = Date.now();
+  const tokens = Math.min(RATE_BURST, state.rateTokens + Math.max(0, now - state.rateUpdatedAt) * RATE_PER_MS);
+  if (tokens < 1) return { status: 'rate_limited' as const, retryAfterMs: Math.max(50, Math.ceil((1 - tokens) / RATE_PER_MS)) };
+  const remainingTokens = tokens - 1;
+  const chargeOnly = async () => ctx.db.patch(state!._id, { rateTokens: remainingTokens, rateUpdatedAt: now });
+  const reject = async (code: string, message: string) => { await chargeOnly(); return { status: 'rejected' as const, code, message }; };
+
+  if (!args.clientId || args.clientId.length > 200 || !/^[0-9a-f]{32}$/.test(args.operationId) || !Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 0) return reject('invalid_operation', 'Invalid sync operation');
+  if (args.payload !== null && args.payload.length > MAX_PAYLOAD_CHARS) return reject('record_too_large', 'Record too large');
+  let row: Record<string, unknown> | null;
+  let fingerprint: string;
+  try {
+    row = args.payload === null ? null : parseRow(args.kind, args.clientId, args.payload);
+    fingerprint = await operationFingerprint(args.kind, args.clientId, args.payload, args.expectedRevision);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'Invalid record';
+    return reject(message === 'Record too large' ? 'record_too_large' : 'invalid_record', message);
+  }
+
   const prior = await ctx.db.query('syncOperations').withIndex('by_owner_operation', q => q.eq('owner', owner).eq('operationId', args.operationId)).unique();
   if (prior) {
-    if (prior.kind !== args.kind || prior.clientId !== args.clientId || prior.payload !== args.payload) throw Error('Operation ID reused with different data');
+    const same = prior.fingerprint ? prior.fingerprint === fingerprint : prior.kind === args.kind && prior.clientId === args.clientId && prior.payload === args.payload;
+    if (!same) return reject('operation_id_reused', 'Operation ID reused with different data');
+    await chargeOnly();
     return { status: 'applied' as const, revision: prior.revision };
   }
-  const row = args.payload === null ? null : parseRow(args.kind, args.clientId, args.payload);
+
+  const invalid = (code: string, message: string) => reject(code, message);
   if (row && args.kind === 'profile') {
     const eligibility = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
-    if (!eligibility || row.birth_date !== eligibility.birthDate) throw Error('Birth date correction requires support');
+    if (!eligibility || row.birth_date !== eligibility.birthDate) return invalid('invalid_record', 'Birth date correction requires support');
   }
   if (row) {
     const relation = parent[args.kind];
     if (relation) {
       const parentId = row[relation.field];
-      if (typeof parentId !== 'string') throw Error('Parent record is not synchronized');
+      if (typeof parentId !== 'string') return invalid('dependency', 'Parent record is not synchronized');
       const linked = await ownedRecord(ctx, owner, relation.kind, parentId);
-      if (!linked || linked.deleted) throw Error('Parent record is not synchronized');
+      if (!linked || linked.deleted) return invalid('dependency', 'Parent record is not synchronized');
     }
     if (args.kind === 'food_entries' && row.food_id !== null) {
       const food = await ownedRecord(ctx, owner, 'custom_foods', String(row.food_id));
-      if (!food || food.deleted) throw Error('Custom food is not synchronized');
+      if (!food || food.deleted) return invalid('dependency', 'Custom food is not synchronized');
     }
     if ((args.kind === 'routine_exercises' || args.kind === 'workout_exercises') && !seedExercises.has(String(row.exercise_id)) && !/^catalog:\d{4}$/.test(String(row.exercise_id))) {
       const exercise = await ownedRecord(ctx, owner, 'exercises', String(row.exercise_id));
-      if (!exercise || exercise.deleted) throw Error('Exercise is not synchronized');
+      if (!exercise || exercise.deleted) return invalid('dependency', 'Exercise is not synchronized');
     }
   }
+
   const existing = await ownedRecord(ctx, owner, args.kind, args.clientId);
   const currentRevision = existing?.revision ?? 0;
   if (args.kind === 'profile' && !existing && args.payload !== null) {
-    const profiles = await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile')).collect();
-    if (profiles.some(profile => !profile.deleted)) return { status: 'conflict' as const, revision: 0 };
+    const profiles = await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile')).take(2);
+    if (profiles.some(profile => !profile.deleted)) { await chargeOnly(); return { status: 'conflict' as const, revision: 0 }; }
   }
-  if ((args.kind === 'habit_completions' || args.kind === 'mission_completions') && existing && !existing.deleted && args.payload !== null) {
-    await ctx.db.insert('syncOperations', { owner, operationId: args.operationId, kind: args.kind, clientId: args.clientId, payload: args.payload, revision: currentRevision });
+
+  const operationCount = state.operationCount ?? 0;
+  if (operationCount >= MAX_OPERATION_RECEIPTS && args.payload !== null) {
+    await chargeOnly();
+    return { status: 'quota_exceeded' as const, limit: 'operations' as const };
+  }
+  if (operationCount >= MAX_OPERATION_RECEIPTS && args.payload === null && existing?.deleted) {
+    await chargeOnly();
     return { status: 'applied' as const, revision: currentRevision };
   }
-  // History snapshots are derived summaries: resolve concurrent writers by the shared rule
-  // (final beats open, then newest) instead of leaving a permanent revision conflict.
+
+  const appendOperation = async (revision: number, sequence: number, statePatch: { liveRecords?: number; liveBytes?: number } = {}) => {
+    await ctx.db.patch(state!._id, { ...statePatch, operationCount: operationCount + 1, sequence, rateTokens: remainingTokens, rateUpdatedAt: now });
+    await ctx.db.insert('syncOperations', { owner, operationId: args.operationId, kind: args.kind, clientId: args.clientId, fingerprint, revision, sequence });
+  };
+  if ((args.kind === 'habit_completions' || args.kind === 'mission_completions') && existing && !existing.deleted && args.payload !== null) {
+    const sequence = state.sequence + 1;
+    await appendOperation(currentRevision, sequence);
+    return { status: 'applied' as const, revision: currentRevision };
+  }
+
+  let historyOverride = false;
   if (args.kind === 'habit_days' && existing && !existing.deleted && existing.payload && args.payload !== null && existing.payload !== args.payload && currentRevision !== args.expectedRevision) {
-    if (!historySnapshotWins(row ?? {}, JSON.parse(existing.payload) as Record<string, unknown>)) return { status: 'conflict' as const, revision: currentRevision };
-    const revision = currentRevision + 1;
-    await ctx.db.patch(existing._id, { payload: args.payload, deleted: false, revision, updatedAt: Date.now() });
-    await ctx.db.insert('syncOperations', { owner, operationId: args.operationId, kind: args.kind, clientId: args.clientId, payload: args.payload, revision });
-    return { status: 'applied' as const, revision };
+    if (!historySnapshotWins(row ?? {}, JSON.parse(existing.payload) as Record<string, unknown>)) { await chargeOnly(); return { status: 'conflict' as const, revision: currentRevision }; }
+    historyOverride = true;
   }
   if (!existing && args.payload === null && args.expectedRevision === 0) {
-    await ctx.db.insert('syncOperations', { owner, operationId: args.operationId, kind: args.kind, clientId: args.clientId, payload: args.payload, revision: 0 });
+    if (operationCount >= MAX_OPERATION_RECEIPTS) {
+      await chargeOnly();
+      return { status: 'applied' as const, revision: 0 };
+    }
+    const sequence = state.sequence + 1;
+    await appendOperation(0, sequence);
     return { status: 'applied' as const, revision: 0 };
   }
-  if (currentRevision !== args.expectedRevision && !(existing && existing.payload === args.payload && existing.deleted === (args.payload === null))) {
+  if (!historyOverride && currentRevision !== args.expectedRevision && !(existing && existing.payload === args.payload && existing.deleted === (args.payload === null))) {
+    await chargeOnly();
     return { status: 'conflict' as const, revision: currentRevision };
   }
-  const revision = currentRevision === args.expectedRevision ? currentRevision + 1 : currentRevision;
-  if (existing && revision !== currentRevision) await ctx.db.patch(existing._id, { payload: args.payload, deleted: args.payload === null, revision, updatedAt: Date.now() });
-  else if (!existing && args.payload !== null) await ctx.db.insert('syncRecords', { owner, kind: args.kind, clientId: args.clientId, payload: args.payload, revision, deleted: false, updatedAt: Date.now() });
-  await ctx.db.insert('syncOperations', { owner, operationId: args.operationId, kind: args.kind, clientId: args.clientId, payload: args.payload, revision });
+
+  const revision = historyOverride ? currentRevision + 1 : currentRevision === args.expectedRevision ? currentRevision + 1 : currentRevision;
+  const shouldWriteRecord = historyOverride || (existing ? revision !== currentRevision : args.payload !== null);
+  const oldLive = Boolean(existing && !existing.deleted && typeof existing.payload === 'string');
+  const newLive = args.payload !== null;
+  const recordDelta = Number(newLive) - Number(oldLive);
+  const byteDelta = (newLive && args.payload !== null ? utf8Bytes(args.payload) : 0) - (oldLive && existing?.payload ? utf8Bytes(existing.payload) : 0);
+  const nextCount = state.liveRecords + recordDelta;
+  const nextBytes = state.liveBytes + byteDelta;
+  if ((recordDelta > 0 && nextCount > MAX_RECORDS) || (byteDelta > 0 && nextBytes > MAX_LIVE_BYTES)) {
+    await chargeOnly();
+    return { status: 'quota_exceeded' as const, limit: nextCount > MAX_RECORDS ? 'records' as const : 'bytes' as const };
+  }
+
+  const sequence = state.sequence + 1;
+  if (shouldWriteRecord && existing) await ctx.db.patch(existing._id, { payload: args.payload, deleted: args.payload === null, revision, updatedAt: now, sequence });
+  else if (shouldWriteRecord && args.payload !== null) await ctx.db.insert('syncRecords', { owner, kind: args.kind, clientId: args.clientId, payload: args.payload, revision, deleted: false, updatedAt: now, sequence });
+  await appendOperation(revision, sequence, { liveRecords: nextCount, liveBytes: nextBytes });
   return { status: 'applied' as const, revision };
 } });
 
+export const startSnapshot = query({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+  const owner = await ensureBoundOwner(ctx, expectedSubject);
+  const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+  if (!state?.initialized) throw Error('Sync usage initialization is pending');
+  return { watermark: state.sequence };
+} });
+
+export const snapshotPage = query({ args: { expectedSubject: v.string(), watermark: v.number(), paginationOpts: paginationOptsValidator }, handler: async (ctx, args) => {
+  const owner = await ensureBoundOwner(ctx, args.expectedSubject);
+  const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+  if (!state?.initialized || !Number.isSafeInteger(args.watermark) || args.watermark < 0 || args.watermark > state.sequence) throw Error('Sync snapshot cursor is invalid');
+  if (args.paginationOpts.numItems > PAGE_LIMIT) throw Error('Page too large');
+  return ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).paginate(args.paginationOpts);
+} });
+
+export const changes = query({ args: { expectedSubject: v.string(), afterSequence: v.number(), watermark: v.number() }, handler: async (ctx, args) => {
+  const owner = await ensureBoundOwner(ctx, args.expectedSubject);
+  const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+  if (!state?.initialized || !Number.isSafeInteger(args.afterSequence) || !Number.isSafeInteger(args.watermark) || args.afterSequence < 0 || args.watermark < args.afterSequence || args.watermark > state.sequence) return { invalidCursor: true as const, events: [] as { kind: string; clientId: string; payload: string | null; revision: number; deleted: boolean }[], nextSequence: 0, done: true };
+  const operations = await ctx.db.query('syncOperations').withIndex('by_owner_sequence', q => q.eq('owner', owner).gt('sequence', args.afterSequence).lte('sequence', args.watermark)).order('asc').take(PAGE_LIMIT + 1);
+  const page = operations.slice(0, PAGE_LIMIT);
+  const events = await Promise.all(page.map(async operation => {
+    if (!operation.kind || !operation.clientId) return null;
+    const record = await ownedRecord(ctx, owner, operation.kind as Kind, operation.clientId);
+    return record
+      ? { kind: record.kind, clientId: record.clientId, payload: record.payload, revision: record.revision, deleted: record.deleted }
+      : { kind: operation.kind, clientId: operation.clientId, payload: null, revision: operation.revision, deleted: true };
+  }));
+  return { invalidCursor: false as const, events: events.filter((event): event is NonNullable<typeof event> => event !== null), nextSequence: operations.length > PAGE_LIMIT ? page[page.length - 1].sequence! : args.watermark, done: operations.length <= PAGE_LIMIT };
+} });
+
+/** Kept for older read-only clients; new clients use the bound snapshot and change cursors. */
 export const page = query({ args: { paginationOpts: paginationOptsValidator }, handler: async (ctx, { paginationOpts }) => {
   const owner = await requireOwner(ctx);
   if (paginationOpts.numItems > 100) throw Error('Page too large');

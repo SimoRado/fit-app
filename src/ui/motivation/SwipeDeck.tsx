@@ -1,6 +1,7 @@
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
 import Animated, { Easing, runOnJS, runOnUI, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { animationValue } from '../animationValue';
 import { SWIPE, clampIndex, deckShouldClaim, dragOffset, releaseVelocity, stepIndex, swipeDecision } from '../../core/motivationDeck';
 import { brand } from '../theme';
 
@@ -186,22 +187,22 @@ export const SwipeDeck = forwardRef<SwipeDeckHandle, Props>(function SwipeDeck({
   return <View {...pan.panHandlers} style={{ width, height }} accessible accessibilityRole="adjustable" accessibilityLabel={accessibilityLabel}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={event => runOnUI(goOnUI)(event.nativeEvent.actionName === 'increment' ? 1 : -1)}>
-    {slots.map(slot => <DeckLayer key={keyFor(slot)} slot={slot} width={width} height={height} surface={surface} active={active} drag={drag} fade={fade} backIn={backIn} reveal={reveal} revealDir={revealDir}>
+    {slots.map(slot => <DeckLayer key={keyFor(slot)} slot={slot} initialIndex={index} width={width} height={height} surface={surface} active={active} drag={drag} fade={fade} backIn={backIn} reveal={reveal} revealDir={revealDir}>
       {renderCard(slot)}
     </DeckLayer>)}
   </View>;
 });
 
-type LayerProps = { slot: number; width: number; height: number; surface: string; children: React.ReactNode; active: SharedValue<number>; drag: SharedValue<number>; fade: SharedValue<number>; backIn: SharedValue<number>; reveal: SharedValue<number>; revealDir: SharedValue<number> };
+type LayerProps = { slot: number; initialIndex: number; width: number; height: number; surface: string; children: React.ReactNode; active: SharedValue<number>; drag: SharedValue<number>; fade: SharedValue<number>; backIn: SharedValue<number>; reveal: SharedValue<number>; revealDir: SharedValue<number> };
 
-const DeckLayer = memo(function DeckLayer({ slot, width, height, surface, children, active, drag, fade, backIn, reveal, revealDir }: LayerProps) {
+const DeckLayer = memo(function DeckLayer({ slot, initialIndex, width, height, surface, children, active, drag, fade, backIn, reveal, revealDir }: LayerProps) {
   // Android draws siblings by elevation (Z) first, so the front card always gets the highest
   // elevation; zIndex keeps the same order on iOS.
   const style = useAnimatedStyle(() => {
-    const rel = slot - active.value;
-    const d = drag.value;
+    const rel = slot - animationValue(active, initialIndex);
+    const d = animationValue(drag, 0);
     if (rel === 0) {
-      return { opacity: fade.value, zIndex: 10, elevation: 12, transform: [{ translateX: d }, { translateY: 0 }, { rotate: `${d / SWIPE.rotateDivisor}deg` }, { scale: 1 }] };
+      return { opacity: animationValue(fade, 1), zIndex: 10, elevation: 12, transform: [{ translateX: d }, { translateY: 0 }, { rotate: `${d / SWIPE.rotateDivisor}deg` }, { scale: 1 }] };
     }
     if (rel === 1 || rel === -1) {
       // `toward` > 0 when the drag uncovers this side: dragging left uncovers the next card.
@@ -210,9 +211,9 @@ const DeckLayer = memo(function DeckLayer({ slot, width, height, surface, childr
       if (rel === -1 && toward > 0) appear = Math.min(1, toward / 30);
       if (rel === 1 && toward < 0) appear = Math.max(0, 1 + toward / 30);
       let progress = Math.min(1, Math.max(0, toward / SWIPE.revealDistance));
-      if (revealDir.value === rel) { progress = Math.max(progress, reveal.value); appear = 1; }
-      else if (revealDir.value === -rel) appear = 0;
-      const base = 0.55 * appear * backIn.value;
+      if (animationValue(revealDir, 0) === rel) { progress = Math.max(progress, animationValue(reveal, 0)); appear = 1; }
+      else if (animationValue(revealDir, 0) === -rel) appear = 0;
+      const base = 0.55 * appear * animationValue(backIn, 1);
       return { opacity: base + (1 - base) * progress, zIndex: 5, elevation: 2 + 4 * progress, transform: [{ translateX: 0 }, { translateY: 14 * (1 - progress) }, { rotate: '0deg' }, { scale: 0.94 + 0.06 * progress }] };
     }
     return { opacity: 0, zIndex: 0, elevation: 0, transform: [{ translateX: 0 }, { translateY: 14 }, { rotate: '0deg' }, { scale: 0.94 }] };
