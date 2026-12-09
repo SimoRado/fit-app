@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { paywallLayout } from '../core/deviceLayout';
 import Purchases from 'react-native-purchases';
 import { Text } from './LocalizedText';
 import { MotionPressable } from './MotionPressable';
@@ -43,7 +44,7 @@ const benefits: { icon: VoltIcon; title: string; text: string }[] = [
 export function Paywall({ onClose }: { onClose: () => void }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const subscription = useSubscription();
   const hero = heroImages[paywallHeroKey(p.style, p.light ? 'light' : 'dark')];
   const [eligibility, setEligibility] = useState<Record<string, TrialEligibility>>({});
@@ -55,8 +56,7 @@ export function Paywall({ onClose }: { onClose: () => void }) {
   const plans = useMemo(() => buildPlans(packages, platform, eligibility), [packages.annual, packages.monthly, eligibility]); // eslint-disable-line react-hooks/exhaustive-deps
   const plan = plans.find(item => item.kind === selected) ?? plans[0] ?? null;
   const savings = annualSavingsPercent(plans);
-  const contentWidth = Math.min(width, 560);
-  const heroWidth = Math.min(contentWidth - 24, 440);
+  const { heroWidth, stackBenefits } = paywallLayout(width, fontScale);
 
   // iOS needs an explicit eligibility check before promising an introductory trial.
   useEffect(() => {
@@ -154,7 +154,7 @@ export function Paywall({ onClose }: { onClose: () => void }) {
       <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 14.5, lineHeight: 20, textAlign: 'center', marginTop: 10 }}>Training, food and habits in one place, without ads.</Text>
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 20 }}>
-        {benefits.map(item => <View key={item.title} style={{ width: '50%', flexDirection: 'row', gap: 10, paddingRight: 8 }}>
+        {benefits.map(item => <View key={item.title} style={{ width: stackBenefits ? '100%' : '50%', flexDirection: 'row', gap: 10, paddingRight: 8 }}>
           <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: p.light ? '#E4EFFD' : p.soft1 }}><Ionicons name={item.icon} size={20} color={p.accent}/></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 14.5 }}>{item.title}</Text>

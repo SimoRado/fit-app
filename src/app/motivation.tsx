@@ -164,7 +164,7 @@ export default function Motivation() {
             : <View style={{ width: cardWidth, height: cardHeight, borderRadius: 28, backgroundColor: light ? '#FFFFFF' : p.card, borderWidth: 1, borderColor: p.c8Line, opacity: 0.6 }}/>
             : cards.length === 0 ? <EmptyCategory width={cardWidth} height={cardHeight} onReset={() => setCategory('All')}/>
             : <SwipeDeck key={deckKey} ref={deckRef} count={cards.length + 1} initialIndex={Math.min(index, cards.length)} width={cardWidth} height={cardHeight} reducedMotion={reduced}
-              keyFor={keyFor} renderCard={renderCard} onIndexChange={onIndexChange} surface={light ? '#FFFFFF' : p.card} accessibilityLabel="Today’s motivation cards. Swipe or use the arrow buttons."/>}
+              keyFor={keyFor} renderCard={renderCard} onIndexChange={onIndexChange} surface={light ? '#FFFFFF' : p.card} accessibilityLabel={current ? `${current.text[lang]}. Swipe or use the arrow buttons.` : 'End of today’s motivation cards. Swipe or use the arrow buttons.'}/>}
         </View>
 
         {cards.length > 0 && <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16 }}>

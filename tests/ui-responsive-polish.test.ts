@@ -179,7 +179,7 @@ describe('docked workout rest timer', () => {
 
   it('animates in and out, and dismisses itself shortly after reaching zero', () => {
     expect(workout).toContain('entering={reduced ? undefined : FadeInDown.duration(240)} exiting={reduced ? undefined : FadeOutDown.duration(200)}');
-    expect(workout).toContain('setTimeout(() => skipRef.current(), REST_OVER_HOLD_MS)');
+    expect(workout).toContain('setTimeout(() => skipRef.current(), Math.max(0, endsAt + REST_OVER_HOLD_MS - currentTimestamp()))');
     expect(REST_OVER_HOLD_MS).toBeGreaterThanOrEqual(2000);
     expect(REST_OVER_HOLD_MS).toBeLessThanOrEqual(6000);
   });

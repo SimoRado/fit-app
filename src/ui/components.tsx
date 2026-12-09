@@ -154,9 +154,9 @@ export function Button({ title, onPress, kind = 'primary', disabled = false, siz
     <MotionPressable accessibilityRole="button" accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={press}
       style={[styles.button, size === 'hero' && { minHeight: 58, paddingHorizontal: 24 }, kind === 'primary' && !inactive && { overflow: 'visible', boxShadow: '0px 10px 22px -8px ' + colors.candyGlow }, { direction: language === 'ar' ? 'rtl' : 'ltr', opacity: disabled ? .45 : pending ? .8 : 1 }]}>
       {kind === 'primary' ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radii.pill }, candyStyle(colors, 'none')]}/> : <AngularBackground color={color} border={kind === 'ghost' ? colors.borderStrong : color}/>}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 1 }}>
         {pending && <ActivityIndicator size="small" color={textColor}/>}
-        <Text style={[styles.buttonText, { color: textColor }, size === 'hero' && { fontFamily: fonts.displayHeavy, fontSize: 17 }]}>{title}</Text>
+        <Text style={[styles.buttonText, { color: textColor, flexShrink: 1 }, size === 'hero' && { fontFamily: fonts.displayHeavy, fontSize: 17 }]}>{title}</Text>
       </View>
     </MotionPressable>
   </View>;

@@ -237,7 +237,7 @@ export async function remove(table: string, id: string) {
 export type WorkoutBundle = { workout: Workout; exercises: { link: WorkoutExercise; sets: WorkoutSet[] }[] };
 export type OpenWorkout = Workout & { total_sets: number; completed_sets: number };
 async function workoutBundleFrom(queryable: Pick<SQLite.SQLiteDatabase, 'getFirstAsync' | 'getAllAsync'>, ownerId: string, workoutId: string): Promise<WorkoutBundle | null> {
-  const workout = await queryable.getFirstAsync<Workout>('SELECT * FROM workouts WHERE id=? AND owner_id=?', workoutId, ownerId);
+  const workout = await queryable.getFirstAsync<Workout>(`SELECT w.*, r.ends_at_ms AS rest_ends_at_ms FROM workouts w LEFT JOIN workout_rest_timers r ON r.workout_id=w.id AND r.owner_id=w.owner_id WHERE w.id=? AND w.owner_id=?`, workoutId, ownerId);
   if (!workout) return null;
   const links = await queryable.getAllAsync<WorkoutExercise>('SELECT * FROM workout_exercises WHERE workout_id=? ORDER BY position', workoutId);
   const sets = await queryable.getAllAsync<WorkoutSet>('SELECT s.* FROM workout_sets s JOIN workout_exercises e ON e.id=s.workout_exercise_id WHERE e.workout_id=? ORDER BY e.position,s.set_number', workoutId);
@@ -400,6 +400,17 @@ export const repo = {
   workoutExercises: () => all<WorkoutExercise>('workout_exercises', 'ORDER BY position'),
   workoutSets: () => all<WorkoutSet>('workout_sets', 'ORDER BY set_number'),
   workoutSession: async (ownerId: string, workoutId: string) => workoutBundleFrom(await db(), ownerId, workoutId),
+  /** One write per rest action; the UI tick never writes to SQLite. */
+  setWorkoutRestEndsAt: async (ownerId: string, workoutId: string, endsAtMs: number | null) => {
+    if (endsAtMs !== null && (!Number.isSafeInteger(endsAtMs) || endsAtMs <= 0)) throw Error('Invalid rest deadline.');
+    const d = await db();
+    await d.withExclusiveTransactionAsync(async tx => {
+      const current = await tx.getFirstAsync<{ id: string }>(`SELECT id FROM workouts WHERE id=? AND owner_id=? AND completed=0 AND session_status IN ('running','paused')`, workoutId, ownerId);
+      if (!current) throw Error('Workout session is no longer available for this account.');
+      if (endsAtMs === null) await tx.runAsync('DELETE FROM workout_rest_timers WHERE workout_id=? AND owner_id=?', workoutId, ownerId);
+      else await tx.runAsync(`INSERT INTO workout_rest_timers (workout_id,owner_id,ends_at_ms) VALUES (?,?,?) ON CONFLICT(workout_id) DO UPDATE SET ends_at_ms=excluded.ends_at_ms WHERE owner_id=excluded.owner_id`, workoutId, ownerId, endsAtMs);
+    });
+  },
   openWorkoutSession: async (ownerId: string) => (await db()).getFirstAsync<OpenWorkout>(`SELECT w.*,
     (SELECT COUNT(*) FROM workout_exercises e JOIN workout_sets s ON s.workout_exercise_id=e.id WHERE e.workout_id=w.id) AS total_sets,
     (SELECT COUNT(*) FROM workout_exercises e JOIN workout_sets s ON s.workout_exercise_id=e.id WHERE e.workout_id=w.id AND s.completed=1) AS completed_sets
@@ -450,6 +461,7 @@ export const repo = {
       await tx.runAsync(`UPDATE workouts SET name=?,day=?,started_at=?,duration_min=?,notes=?,completed=?,session_status=?,elapsed_seconds=?,running_since_ms=?,paused_since_ms=?,paused_seconds=?,finished_at_ms=? WHERE id=? AND owner_id=?`,
         workout.name, workout.day, workout.started_at, workout.duration_min, workout.notes, workout.completed, state, elapsed,
         workout.running_since_ms ?? null, workout.paused_since_ms ?? null, Math.max(0, Math.floor(workout.paused_seconds ?? 0)), workout.finished_at_ms ?? null, workout.id, workout.owner_id);
+      if (workout.completed || state === 'completed') await tx.runAsync('DELETE FROM workout_rest_timers WHERE workout_id=? AND owner_id=?', workout.id, workout.owner_id);
       const retainedLinks = new Set(exercises.map(item => item.link.id));
       const oldLinks = await tx.getAllAsync<{ id: string }>('SELECT id FROM workout_exercises WHERE workout_id=?', workout.id);
       for (const link of oldLinks) if (!retainedLinks.has(link.id)) {
@@ -481,6 +493,7 @@ export const repo = {
         // Child rows are removed explicitly: transaction connections do not enforce cascades.
         await tx.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id=?)', workoutId);
         await tx.runAsync('DELETE FROM workout_exercises WHERE workout_id=?', workoutId);
+        await tx.runAsync('DELETE FROM workout_rest_timers WHERE workout_id=? AND owner_id=?', workoutId, ownerId);
         await tx.runAsync('DELETE FROM workouts WHERE id=? AND owner_id=?', workoutId, ownerId);
       });
     });

@@ -37,7 +37,7 @@ export function reportFailure(area: string, _cause: unknown) {
   const now = Date.now();
   if (now - (lastReport.get(area) ?? 0) < 5 * 60_000) return;
   lastReport.set(area, now);
-  Sentry.captureException(new Error(`Fitapp ${area} failure`), {
+  Sentry.captureException(new Error(`Cubyfit ${area} failure`), {
     tags: { area },
   });
 }

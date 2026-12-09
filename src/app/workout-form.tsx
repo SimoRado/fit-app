@@ -24,7 +24,7 @@ import { colors, fonts, brand } from '../ui/theme';
 import { ActionItem, CircleButton, EmptyAction, MenuItem, StatTrio, usePalette } from '../ui/voltKit';
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
 import { interstitialManager } from '../services/adMob';
-import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt } from '../core/restTimer';
+import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt, restoredRestEndsAt } from '../core/restTimer';
 import { consumeWorkoutLaunchIntent } from '../core/workoutLaunchIntent';
 
 const blankSet = (): DraftSet => ({ id: uid(), reps: '', weight: '', duration: '', note: '', completed: false });
@@ -106,6 +106,7 @@ export default function WorkoutForm() {
   const { id, routine, session, launch } = useLocalSearchParams<{ id?: string; routine?: string; session?: string; launch?: string }>();
   const { profile, changed } = useApp();
   const profileId = profile?.id;
+  const profileIdRef = useRef(profileId);
   const languageRef = useRef(profile?.language ?? 'en');
   const [draft, setDraft] = useState<WorkoutDraft>(emptyDraft);
   const draftRef = useRef(draft);
@@ -122,6 +123,7 @@ export default function WorkoutForm() {
   const [timerActionBusy, setTimerActionBusy] = useState(false);
   const [exerciseMenu, setExerciseMenu] = useState<number | null>(null);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  const restEndsAtRef = useRef<number | null>(null);
   // Saved default rest (account-scoped); every new interval starts from it, −15/+15 never change it.
   const restDefault = useRef(parseRestSeconds(null));
   // Set once a live session is saved as completed: blocks a second finish and any later reopening.
@@ -134,6 +136,7 @@ export default function WorkoutForm() {
   const actionLock = useRef(false);
   const changedRef = useRef(changed);
 
+  useEffect(() => { profileIdRef.current = profileId; }, [profileId]);
   useEffect(() => { changedRef.current = changed; }, [changed]);
   useEffect(() => { languageRef.current = profile?.language ?? 'en'; }, [profile?.language]);
   useEffect(() => () => { if (draftRef.current.original) changedRef.current(); }, []);
@@ -154,12 +157,30 @@ export default function WorkoutForm() {
     if (readyRef.current) persistLiveSnapshot(next);
   }
 
+  function persistRestDeadline(endsAt: number | null) {
+    const session = draftRef.current.original;
+    if (!session || !profileId || session.owner_id !== profileId || !readyRef.current || finishedRef.current) return;
+    if (draftRef.current.sessionStatus !== 'running' && draftRef.current.sessionStatus !== 'paused') return;
+    restEndsAtRef.current = endsAt;
+    setRestEndsAt(endsAt);
+    const write = persistQueue.current.catch(() => undefined).then(() => {
+      if (profileIdRef.current !== profileId) return;
+      return repo.setWorkoutRestEndsAt(profileId, session.id, endsAt);
+    });
+    persistQueue.current = write;
+    void write.catch(message);
+  }
+
   function loadBundle(bundle: WorkoutBundle) {
     const loaded = hydrate(bundle);
     draftRef.current = loaded;
     setDraft(loaded);
+    const restored = restoredRestEndsAt(bundle.workout.rest_ends_at_ms, bundle.workout.session_status, bundle.workout.completed, currentTimestamp());
+    restEndsAtRef.current = restored;
+    setRestEndsAt(restored);
     readyRef.current = true;
     setReady(true);
+    if (bundle.workout.rest_ends_at_ms != null && restored === null && !bundle.workout.completed) persistRestDeadline(null);
   }
 
   useEffect(() => {
@@ -193,6 +214,8 @@ export default function WorkoutForm() {
     let active = true;
     readyRef.current = false;
     setReady(false);
+    restEndsAtRef.current = null;
+    setRestEndsAt(null);
     async function initialize() {
       if (session || id) {
         const bundle = await repo.workoutSession(ownerId, session ?? id!);
@@ -221,6 +244,8 @@ export default function WorkoutForm() {
     }
     initialize().catch(error => { if (active) { message(error); if (router.canGoBack()) router.back(); else router.replace('/(tabs)/workouts'); } });
     return () => { active = false; };
+  // Reopening on every render would restart the active editor; route/account identity owns hydration.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileId, id, routine, session, launch]);
 
   // The elapsed timer ticks inside <LiveTimer>, so the exercise list does not re-render every second.
@@ -264,7 +289,7 @@ export default function WorkoutForm() {
     if (!set) return;
     updateSet(index, setIndex, { completed: !set.completed });
     const live = draftRef.current.sessionStatus === 'running' || draftRef.current.sessionStatus === 'paused';
-    if (!set.completed && live) setRestEndsAt(restIntervalEndsAt(currentTimestamp(), restDefault.current));
+    if (!set.completed && live) persistRestDeadline(restIntervalEndsAt(currentTimestamp(), restDefault.current));
   }
   function moveItem(index: number, direction: -1 | 1) {
     updateDraft(current => ({ ...current, items: moveInList(current.items, index, index + direction) }));
@@ -378,6 +403,7 @@ export default function WorkoutForm() {
       readyRef.current = false;
       // The visible screen stays as it was (no "Log workout" flash) until navigation completes.
       draftRef.current = candidate;
+      restEndsAtRef.current = null;
       setRestEndsAt(null);
       changed();
       let left = false;
@@ -418,7 +444,7 @@ export default function WorkoutForm() {
     headerAction={live && ready ? <Pressable accessibilityRole="button" accessibilityLabel="Finish workout" onPress={() => setFinishing(true)} style={({ pressed }) => ({ minWidth: 72, minHeight: 36, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.g2 === brand.ink ? brand.ink : colors.g1, transform: [{ scale: pressed ? 0.95 : 1 }] })}><Text style={{ color: colors.g2 === brand.ink ? '#FFFFFF' : colors.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Finish</Text></Pressable> : undefined}
     // Rest timer docked directly above "+ Exercise" / "Complete": visible at every scroll position.
     // `restEndsAt` stays the single source of truth; the slot only decides where it is drawn.
-    footerAccessory={ready && live ? restEndsAt !== null ? <RestTimer endsAt={restEndsAt} onAdjust={delta => setRestEndsAt(value => value === null ? null : adjustRestEndsAt(value, delta, currentTimestamp()))} onSkip={() => setRestEndsAt(null)}/> : null : undefined}
+    footerAccessory={ready && live ? restEndsAt !== null ? <RestTimer endsAt={restEndsAt} onAdjust={delta => { const value = restEndsAtRef.current; if (value !== null) persistRestDeadline(adjustRestEndsAt(value, delta, currentTimestamp())); }} onSkip={() => persistRestDeadline(null)}/> : null : undefined}
     footer={ready ? <>
       <View style={{ flex: 1 }}><Button title="+ Exercise" kind="ghost" disabled={!exercisesReady} onPress={() => { setEditingExercise(null); setPicker(true); }}/></View>
       <View style={{ flex: 1.3 }}><Button title={live ? '✓  Complete' : saving ? 'Saving…' : 'Save workout'} disabled={saving} onPress={() => setFinishing(true)}/></View>
@@ -559,7 +585,7 @@ function RestTimer({ endsAt, onAdjust, onSkip }: { endsAt: number; onAdjust: (de
   useEffect(() => { skipRef.current = onSkip; });
   useEffect(() => {
     if (!done) return;
-    const hold = setTimeout(() => skipRef.current(), REST_OVER_HOLD_MS);
+    const hold = setTimeout(() => skipRef.current(), Math.max(0, endsAt + REST_OVER_HOLD_MS - currentTimestamp()));
     return () => clearTimeout(hold);
   }, [done, endsAt]);
   const chip = { width: 34, height: 34, borderRadius: 17, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: 'rgba(255,255,255,0.14)' };

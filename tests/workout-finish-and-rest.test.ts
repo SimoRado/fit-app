@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REST_SECONDS, REST_PREFERENCE_KEY, adjustRestEndsAt, clampRestSeconds, formatRestSeconds, parseRestSeconds, restIntervalEndsAt } from '../src/core/restTimer';
+import { DEFAULT_REST_SECONDS, REST_PREFERENCE_KEY, adjustRestEndsAt, clampRestSeconds, formatRestSeconds, parseRestSeconds, restIntervalEndsAt, restoredRestEndsAt } from '../src/core/restTimer';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const form = read('src/app/workout-form.tsx');
@@ -74,9 +74,35 @@ describe('default rest timer', () => {
     const train = read('src/app/(tabs)/workouts.tsx');
     expect(train).toContain('await repo.setPreference(REST_PREFERENCE_KEY, String(seconds))');
     expect(form).toContain('restIntervalEndsAt(currentTimestamp(), restDefault.current)');
-    expect(form).toContain('adjustRestEndsAt(value, delta, currentTimestamp())');
+    expect(form).toContain('persistRestDeadline(adjustRestEndsAt(value, delta, currentTimestamp()))');
     expect(form).not.toContain('REST_SECONDS * 1000');
     expect(REST_PREFERENCE_KEY).toBe('workout.rest_seconds');
     expect(read('src/data/db.ts')).toContain("setPreference: async (key: string, value: string) => (await db()).runAsync('INSERT OR REPLACE INTO preferences");
+  });
+});
+
+describe('persisted workout rest countdown', () => {
+  it('restores an absolute deadline across remounts, including a brief Rest over hold', () => {
+    expect(restoredRestEndsAt(110_000, 'running', 0, 105_000)).toBe(110_000);
+    expect(restoredRestEndsAt(110_000, 'paused', 0, 111_000)).toBe(110_000);
+  });
+  it('drops expired, malformed, and completed-session deadlines', () => {
+    expect(restoredRestEndsAt(110_000, 'running', 0, 114_000)).toBeNull();
+    expect(restoredRestEndsAt(110_000, 'completed', 1, 105_000)).toBeNull();
+    expect(restoredRestEndsAt(Number.NaN, 'running', 0, 105_000)).toBeNull();
+  });
+  it('persists start, adjustment and cancellation only on user actions', () => {
+    expect(form).toContain('persistRestDeadline(restIntervalEndsAt(currentTimestamp(), restDefault.current))');
+    expect(form).toContain('onSkip={() => persistRestDeadline(null)}');
+    expect(form).toContain('repo.setWorkoutRestEndsAt(profileId, session.id, endsAt)');
+    const timer = form.slice(form.indexOf('function RestTimer('));
+    expect(timer).not.toContain('repo.setWorkoutRestEndsAt');
+  });
+  it('keeps writes account and live-session scoped and clears completion atomically', () => {
+    const db = read('src/data/db.ts');
+    expect(db).toContain("WHERE id=? AND owner_id=? AND completed=0 AND session_status IN ('running','paused')");
+    expect(db).toContain("if (workout.completed || state === 'completed') await tx.runAsync('DELETE FROM workout_rest_timers WHERE workout_id=? AND owner_id=?'");
+    expect(form).toContain('session.owner_id !== profileId');
+    expect(form).toContain('restEndsAtRef.current = null;');
   });
 });

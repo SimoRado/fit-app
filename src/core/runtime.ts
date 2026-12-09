@@ -52,5 +52,5 @@ function PlatformApplicationId() {
 }
 
 export function authDiagnostic(event: string, details: Record<string, string | boolean | null | number> = {}, category: 'GOOGLE' | 'APPLE' | 'EMAIL' | 'NAVIGATION' = 'GOOGLE') {
-  if (__DEV__) console.info(`[Fitapp auth][${category}]`, event, details);
+  if (__DEV__) console.info(`[Cubyfit auth][${category}]`, event, details);
 }

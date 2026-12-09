@@ -44,7 +44,7 @@ export default function CloudSync() {
     <Card><Text style={styles.label}>Cloud Sync</Text><Text style={styles.text}>{status}</Text><Text style={styles.muted}>Local records: {count ?? 'checking…'} · Pending changes: {sync.pending} · Failed operations: {sync.failureCount} · Conflicts: {sync.conflicts}</Text>
       {sync.lastCheck && <Text style={styles.muted}>Last cloud check: {new Date(sync.lastCheck).toLocaleString()}</Text>}
       {sync.failures.map(failure => <Text key={failure.operation_id} style={styles.muted}>{failure.kind} {failure.action} ({failure.operation_id.slice(0, 8)}): {failure.detail} {failure.next_retry_at > 0 ? `Next retry: ${new Date(failure.next_retry_at).toLocaleString()}` : ''}</Text>)}
-      <Text style={styles.muted}>Fitapp saves activity on this device first. Cloud backup uses your signed-in account. It does not move or delete local records.</Text>
+      <Text style={styles.muted}>Cubyfit saves activity on this device first. Cloud backup uses your signed-in account. It does not move or delete local records.</Text>
       {sync.choice !== 'enabled' && <>
         <Button title="Back up my data" onPress={sync.enable}/>
         <Button title="Keep it on this device" kind="ghost" onPress={sync.keepLocal}/>
@@ -65,6 +65,6 @@ export default function CloudSync() {
     </Card>}
     {!profile && sync.choice !== 'enabled' && <Button title="Import preserved guest history" kind="ghost" onPress={importGuest}/>}
     <Card><Text style={styles.label}>Delete Account</Text><Text style={styles.muted}>Permanently remove this account and its personal data. Subscription cancellation is handled separately by your app store.</Text><Button title="Delete Account" kind="danger" onPress={() => router.push('/delete-account')}/></Card>
-    <Button title={profile ? 'Open Fitapp' : 'Continue to fitness onboarding'} kind="ghost" onPress={() => router.replace(profile ? '/(tabs)' : '/onboarding')}/>
+    <Button title={profile ? 'Open Cubyfit' : 'Continue to fitness onboarding'} kind="ghost" onPress={() => router.replace(profile ? '/(tabs)' : '/onboarding')}/>
   </Page>;
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Alert, Keyboard, ScrollView, TextInput, View, type HostInstance } from 'react-native';
+import { Alert, Keyboard, ScrollView, TextInput, useWindowDimensions, View, type HostInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,7 @@ import { MotionPressable, TapPressable as Pressable } from './MotionPressable';
 import { Segmented } from './NutritionSheets';
 import { usePalette } from './voltKit';
 import { useReducedMotion } from './motion';
-import { WheelTimePicker, WHEEL_HEIGHT, deviceUses12h } from './WheelTimePicker';
+import { WheelTimePicker, WHEEL_HEIGHT, WHEEL_ITEM, deviceUses12h } from './WheelTimePicker';
 import { HabitGlyph, groupColors } from './HabitVisuals';
 import { useApp } from '../state/app';
 import { repo } from '../data/db';
@@ -23,6 +23,7 @@ import { reconcileReminders, requestReminderPermission } from '../services/remin
 import { isFeatureLimitError } from '../services/featureLimits';
 import { reportFailure } from '../core/monitoring';
 import { useSubscription } from '../state/subscriptions';
+import { compactHabitPicker, habitPickerWidth } from '../core/deviceLayout';
 
 type Close = (after?: () => void) => void;
 const PICKER_HEIGHT = WHEEL_HEIGHT + 76;
@@ -42,6 +43,7 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
   const p = usePalette();
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const { profile, language } = useApp();
   const subscription = useSubscription();
   const hour12 = useMemo(() => deviceUses12h(), []);
@@ -61,6 +63,10 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
   const [target, setTarget] = useState(String(habit?.target_value ?? 1)), [unit, setUnit] = useState(habit?.unit ?? ''), [step, setStep] = useState(String(habit?.increment ?? 1));
   const [archived, setArchived] = useState(!!habit?.archived);
   const [picker, setPicker] = useState<{ top: number } | null>(null);
+  const [rootHeight, setRootHeight] = useState(0);
+  const compactPicker = compactHabitPicker(rootHeight, PICKER_HEIGHT);
+  const pickerHeight = (compactPicker ? WHEEL_ITEM * 3 : WHEEL_HEIGHT) + 76;
+  const pickerWidth = habitPickerWidth(windowWidth);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const saving = useRef(false);
@@ -87,9 +93,11 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
     const anchor = timePill.current, container = root.current;
     if (!anchor || !container) return setPicker({ top: 8 });
     container.measureInWindow((_x, rootY, _w, rootH) => anchor.measureInWindow((_ax, pillY, _aw, pillH) => {
-      const above = pillY - rootY - PICKER_HEIGHT - 8;
+      const compact = compactHabitPicker(rootH, PICKER_HEIGHT);
+      const height = (compact ? WHEEL_ITEM * 3 : WHEEL_HEIGHT) + 76;
+      const above = pillY - rootY - height - 8;
       // Prefer above the field; otherwise below it, always inside the sheet.
-      const top = above >= 8 ? above : Math.min(pillY - rootY + pillH + 8, rootH - PICKER_HEIGHT - 8);
+      const top = above >= 8 ? above : Math.min(pillY - rootY + pillH + 8, rootH - height - 8);
       setPicker({ top: Math.max(8, top) });
     }));
   }
@@ -165,7 +173,7 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
   const label = { color: p.muted, fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.7 } as const;
   const chip = (on: boolean) => ({ minHeight: 40, paddingHorizontal: 16, justifyContent: 'center' as const, borderRadius: radii.pill, borderWidth: 1, borderColor: on ? p.text : p.borderStrong, backgroundColor: on ? p.text : p.c8 });
   const title = name.trim() || 'Your habit';
-  return <View ref={root} collapsable={false} style={{ flex: 1 }}>
+  return <View ref={root} collapsable={false} onLayout={event => { const next = event.nativeEvent.layout.height; setRootHeight(current => Math.abs(current - next) < 1 ? current : next); }} style={{ flex: 1 }}>
     <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20, gap: 12 }}>
       {/* Live preview */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 20, borderWidth: 1.2, borderStyle: 'dashed', borderColor: p.borderStrong }}>
@@ -282,8 +290,8 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
 
     {picker && <>
       <Pressable accessibilityRole="button" accessibilityLabel="Close time picker" onPress={() => setPicker(null)} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}/>
-      <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(120)} style={{ position: 'absolute', top: picker.top, right: 20, width: 260 }}>
-        <WheelTimePicker value={time} hour12={hour12} onCancel={() => setPicker(null)} onConfirm={next => { setTime(next); setPicker(null); }}/>
+      <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(120)} style={{ position: 'absolute', top: Math.min(picker.top, Math.max(8, rootHeight - pickerHeight - 8)), right: 20, width: pickerWidth }}>
+        <WheelTimePicker value={time} hour12={hour12} compact={compactPicker} width={pickerWidth} onCancel={() => setPicker(null)} onConfirm={next => { setTime(next); setPicker(null); }}/>
       </Animated.View>
     </>}
   </View>;

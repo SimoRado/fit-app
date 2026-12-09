@@ -41,8 +41,8 @@ export function estimateLabelWidth(label: string, fontSize: number) {
 
 export function tabBarLayout(windowWidth: number, labels: readonly string[]): TabBarLayout {
   const count = Math.max(1, labels.length);
-  const safeWidth = Math.max(280, Number.isFinite(windowWidth) ? windowWidth : 375);
-  const margin = clamp(Math.round(safeWidth * 0.025), 8, 16);
+  const safeWidth = Math.max(0, Number.isFinite(windowWidth) ? windowWidth : 375);
+  const margin = clamp(Math.round(safeWidth * 0.025), safeWidth < 280 ? 4 : 8, 16);
   const width = Math.min(safeWidth - margin * 2, TAB_BAR_MAX_WIDTH);
   const left = Math.round((safeWidth - width) / 2);
   const height = clamp(Math.round(safeWidth * 0.142), 54, 60);
@@ -54,7 +54,9 @@ export function tabBarLayout(windowWidth: number, labels: readonly string[]): Ta
   const inner = width - padding * 2 - border * 2 - gap * (count - 1);
   const longest = Math.max(0, ...labels.map(label => estimateLabelWidth(label, fontSize)));
   const desired = iconSize + LABEL_GAP + longest + PILL_PADDING * 2;
-  const maxActive = inner - TAB_MIN_TOUCH * (count - 1);
+  const availableTouch = Math.max(0, inner / count);
+  const minimumTouch = Math.min(TAB_MIN_TOUCH, availableTouch);
+  const maxActive = inner - minimumTouch * (count - 1);
   // Never narrower than ~1.8 inactive tabs (keeps it a clear pill), never starving the inactive tabs.
   const floor = (inner / (count + 0.8)) * 1.8;
   const activeWidth = Math.floor(clamp(Math.max(desired, floor), Math.min(floor, maxActive), maxActive));

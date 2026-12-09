@@ -60,7 +60,7 @@ export function appleAuthUnavailableMessage(options: {
   availabilityChecked: boolean;
 }): string | null {
   if (options.platform !== 'ios' && options.platform !== 'android') return null;
-  if (!isNativeRuntime(options.runtime)) return 'Apple sign-in requires the Fitapp native build.';
+  if (!isNativeRuntime(options.runtime)) return 'Apple sign-in requires the Cubyfit native build.';
   if (options.platform === 'ios') {
     if (!options.nativeEnabled) return 'Apple sign-in is not configured for this iOS app yet.';
     if (!options.deletionRevocationVerified && !(options.runtime === 'development-client' && options.developmentTestingEnabled)) return 'Apple sign-in is not available until account-deletion safeguards are verified.';

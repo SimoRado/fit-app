@@ -33,6 +33,13 @@ export function parseRestSeconds(value: string | null | undefined) {
 /** End time of a new rest interval, always from the saved default. */
 export const restIntervalEndsAt = (nowMs: number, defaultSeconds: number) => nowMs + clampRestSeconds(defaultSeconds) * 1000;
 
+/** Only an unfinished session may restore an active or briefly completed countdown. */
+export function restoredRestEndsAt(endsAtMs: number | null | undefined, status: string | undefined, completed: number, nowMs: number) {
+  if (completed || (status !== 'running' && status !== 'paused')) return null;
+  if (endsAtMs == null || !Number.isSafeInteger(endsAtMs) || endsAtMs <= 0) return null;
+  return endsAtMs + REST_OVER_HOLD_MS > nowMs ? endsAtMs : null;
+}
+
 /** −15 / +15 on the active interval only. */
 export function adjustRestEndsAt(endsAtMs: number, deltaSeconds: number, nowMs: number) {
   return Math.min(nowMs + MAX_REMAINING_MS, Math.max(nowMs + MIN_REMAINING_MS, endsAtMs + deltaSeconds * 1000));

@@ -34,7 +34,7 @@ describe('monitoring event sanitization', () => {
     expect(event.sdkProcessingMetadata).toBeUndefined();
     expect(event.message).toBeUndefined();
     expect(event.transaction).toBeUndefined();
-    expect(event.exception?.values?.[0]).toEqual({ type: 'Error', value: 'Fitapp error', stacktrace: { frames: [{ function: 'safeFunction' }] } });
+    expect(event.exception?.values?.[0]).toEqual({ type: 'Error', value: 'Cubyfit error', stacktrace: { frames: [{ function: 'safeFunction' }] } });
     expect(JSON.stringify(event)).not.toContain(sensitive);
   });
   it('keeps only a bounded diagnostic area tag', () => {

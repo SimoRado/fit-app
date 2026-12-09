@@ -102,3 +102,14 @@ builds/
 /tmp/
 /temp/
 *.log
+
+# Source-level compatibility and review artifacts are local only.
+/.compatibility-export-android/
+/.compatibility-export-ios/
+/work/
+/design-handoff/
+/home-polish-device-screenshots/
+/qa-screenshots/
+/.audit-device-screen.png
+# EAS CLI reads Git metadata before archiving; the build worker needs no project .git.
+/.git/

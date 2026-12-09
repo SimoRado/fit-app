@@ -68,6 +68,7 @@ export const migrations = [
    ${syncTriggers(habitHistorySyncTables)}`,
   `CREATE TABLE IF NOT EXISTS sync_conflicts (kind TEXT NOT NULL, record_id TEXT NOT NULL, payload TEXT, revision INTEGER NOT NULL, deleted INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(kind,record_id));`,
   syncDeletionIntentMigration,
+  `CREATE TABLE workout_rest_timers (workout_id TEXT PRIMARY KEY REFERENCES workouts(id) ON DELETE CASCADE, owner_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE, ends_at_ms INTEGER NOT NULL CHECK(ends_at_ms>0));`,
 ] as const;
 
 /**
@@ -81,7 +82,7 @@ export const migrations = [
 export const accountDataTables = [
   'habit_progress', 'habit_completions', 'habit_days', 'habits',
   'mission_completions', 'missions',
-  'workout_sets', 'workout_exercises', 'workouts',
+  'workout_sets', 'workout_exercises', 'workout_rest_timers', 'workouts',
   'routine_exercises', 'routines',
   'weights', 'measurements', 'rest_days', 'favorites',
   'food_entries', 'custom_foods', 'nutrition_targets', 'nutrition_preferences',

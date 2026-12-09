@@ -33,7 +33,7 @@ export function sanitizeMonitoringEvent<T extends MonitoringEvent>(event: T): T 
   event.message = undefined;
   event.transaction = undefined;
   for (const exception of event.exception?.values ?? []) {
-    exception.value = 'Fitapp error';
+    exception.value = 'Cubyfit error';
     exception.type = 'Error';
     delete exception.mechanism;
     for (const frame of exception.stacktrace?.frames ?? []) {

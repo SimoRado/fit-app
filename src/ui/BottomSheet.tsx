@@ -10,6 +10,7 @@ import { MOTION } from '../core/pressMotion';
 import { Text } from './LocalizedText';
 import { useReducedMotion } from './motion';
 import { colors, fonts } from './theme';
+import { sheetMaximumHeight } from '../core/deviceLayout';
 
 type CloseSheet = (after?: () => void) => void;
 
@@ -92,6 +93,7 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
     });
   });
   const fixed = layout === 'fixed';
+  const maximumHeight = sheetMaximumHeight(height, insets.top);
   const light = colors.light;
   const header = <View {...pan.panHandlers} style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: fixed ? 6 : 8, gap: 4 }}>
     {/* Handle: the visible bar stays 40×4; its touch area spans the header width and ~22 px tall. */}
@@ -110,8 +112,8 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
   return <Modal visible transparent animationType="none" onRequestClose={() => close()} statusBarTranslucent navigationBarTranslucent={fixed}>
     <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.accentInk, opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, .42] }) }}/>
-      <Pressable accessibilityRole="button" accessibilityLabel={localize('Cancel', language)} onPress={() => close()} style={{ flex: 1, minHeight: insets.top + 24 }}/>
-      <Animated.View pointerEvents={closing ? 'none' : 'auto'} style={{ ...(fixed ? { height: fixedHeight } : stableHeight ? { height: stableHeight } : { maxHeight: '88%' as const }), width: '100%', maxWidth: 620, alignSelf: 'center', backgroundColor: light ? colors.bg : colors.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', transform: [{ translateY: Animated.add(progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }] }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={localize('Cancel', language)} onPress={() => close()} style={{ flex: 1, minHeight: 0 }}/>
+      <Animated.View pointerEvents={closing ? 'none' : 'auto'} style={{ ...(fixed ? { height: fixedHeight } : stableHeight ? { height: stableHeight } : {}), maxHeight: fixed ? maximumHeight : Math.min(height * 0.88, maximumHeight), width: '100%', maxWidth: 620, alignSelf: 'center', backgroundColor: light ? colors.bg : colors.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', transform: [{ translateY: Animated.add(progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }] }}>
         <View style={{ flexShrink: 1, ...(fixed || stableHeight ? { flex: 1 } : {}), direction: language === 'ar' ? 'rtl' : 'ltr' }}>
           {header}
           {/* `close` is only invoked from presses and gestures, never during render. */}

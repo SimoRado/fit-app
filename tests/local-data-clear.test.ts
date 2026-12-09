@@ -66,6 +66,33 @@ afterAll(() => {
   rmSync(fixture.dir, { recursive: true, force: true });
 });
 
+describe('account-scoped rest deadline storage', () => {
+  it('restores, cancels, isolates accounts, and clears on completion', async () => {
+    const makeProfile = (id: string) => ({ id, name: 'Rest test', birth_date: '1990-01-01', height_cm: 170, start_weight: 70, target_weight: null, experience: 'Beginner', fitness_goal: 'Health', growth_goals: '', language: 'en' as const, completed_at: '2026-12-09T00:00:00.000Z' });
+    setLocalAccount('user_RestA');
+    await repo.createProfile(makeProfile('rest-owner-A'));
+    const { bundle } = await repo.beginWorkoutSession('rest-owner-A', null, 1_000_000);
+    const id = bundle.workout.id;
+    await repo.setWorkoutRestEndsAt('rest-owner-A', id, 1_090_000);
+    expect((await repo.workoutSession('rest-owner-A', id))?.workout.rest_ends_at_ms).toBe(1_090_000);
+    await repo.setWorkoutRestEndsAt('rest-owner-A', id, null);
+    expect((await repo.workoutSession('rest-owner-A', id))?.workout.rest_ends_at_ms).toBeNull();
+    await repo.setWorkoutRestEndsAt('rest-owner-A', id, 1_120_000);
+
+    setLocalAccount('user_RestB');
+    await repo.createProfile(makeProfile('rest-owner-B'));
+    expect(await repo.workoutSession('rest-owner-A', id)).toBeNull();
+    await expect(repo.setWorkoutRestEndsAt('rest-owner-A', id, 1_130_000)).rejects.toThrow('no longer available');
+
+    setLocalAccount('user_RestA');
+    const restored = await repo.workoutSession('rest-owner-A', id);
+    expect(restored?.workout.rest_ends_at_ms).toBe(1_120_000);
+    await repo.persistWorkoutSession({ ...restored!.workout, completed: 1, session_status: 'completed' }, restored!.exercises);
+    expect((await repo.workoutSession('rest-owner-A', id))?.workout.rest_ends_at_ms).toBeNull();
+    await expect(repo.setWorkoutRestEndsAt('rest-owner-A', id, 1_140_000)).rejects.toThrow('no longer available');
+  });
+});
+
 describe("Delete this account's local data", () => {
   it('reproduces the old cascade failure on the production-shaped FK-off writer', () => {
     const raw = new DatabaseSync(':memory:', { enableForeignKeyConstraints: false });

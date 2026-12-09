@@ -18,6 +18,8 @@ export type Workout = {
   paused_since_ms?: number | null;
   paused_seconds?: number;
   finished_at_ms?: number | null;
+  /** Local active-session countdown; never sent as a workout completion field. */
+  rest_ends_at_ms?: number | null;
 };
 export type WorkoutExercise = { id: string; workout_id: string; exercise_id: string; position: number };
 export type WorkoutSet = { id: string; workout_exercise_id: string; set_number: number; reps: number | null; weight_kg: number | null; duration_sec: number | null; note: string; completed: number };
