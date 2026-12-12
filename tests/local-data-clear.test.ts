@@ -17,7 +17,7 @@ vi.mock('../src/data/exerciseCatalog', () => ({ importExerciseCatalog: vi.fn(), 
 vi.mock('../src/core/monitoring', () => ({ reportFailure: vi.fn() }));
 
 fixture.dir = mkdtempSync(join(tmpdir(), 'cubyfit-clear-'));
-const { repo, setLocalAccount, getLocalDataEpoch } = await import('../src/data/db');
+const { adoptAccountSyncGeneration, localSyncGeneration, repo, setLocalAccount, getLocalDataEpoch } = await import('../src/data/db');
 const { accountDataTables, retainedLocalTables, migrations } = await import('../src/data/schema');
 const { localDatabaseName } = await import('../src/data/account');
 const { applyCloud, ensureNoPendingBeforeLocalDelete, recordSyncSuccess } = await import('../src/data/syncLocal');
@@ -125,7 +125,7 @@ describe("Delete this account's local data", () => {
     raw.close();
   });
 
-  it('rolls back every deletion and the backup choice if interrupted before commit', async () => {
+  it('rolls back every local deletion and worker state if interrupted before commit', async () => {
     seedEveryAccountTable();
     const raw = new DatabaseSync(file(), { enableForeignKeyConstraints: false });
     raw.exec("UPDATE sync_control SET choice='enabled'; CREATE TRIGGER fail_reset BEFORE DELETE ON measurements BEGIN SELECT RAISE(ABORT,'synthetic interruption'); END");
@@ -153,7 +153,7 @@ describe("Delete this account's local data", () => {
     siblings.forEach((path, i) => expect(readFileSync(path)).toEqual(snapshots[i]));
   });
 
-  it('blocks pending changes and conflicts atomically before pausing backup', async () => {
+  it('blocks pending changes atomically before local data reset', async () => {
     const raw = new DatabaseSync(file());
     raw.exec("UPDATE sync_control SET choice='enabled'; INSERT INTO sync_outbox VALUES ('habits','h','upsert','synthetic',1)");
     await expect(ensureNoPendingBeforeLocalDelete()).rejects.toThrow('pending changes');
@@ -176,12 +176,12 @@ describe("Delete this account's local data", () => {
     const apply = vi.fn();
     const save = vi.fn();
     await expect(runSyncCycle(ACCOUNT, () => getLocalDataEpoch() === epoch, {
-      ensureReady: async () => ({ ready: true }), apply,
+      ensureReady: async () => ({ ready: true }), profileIdentity: async () => ({ profileId: null, reservedId: null }), apply,
       startSnapshot: async () => ({ watermark: 0 }),
       snapshotPage: async () => { await repo.clear(); return { page: [], isDone: true, continueCursor: '' }; },
       changes: async (_subject, _after, watermark) => ({ invalidCursor: false, events: [], nextSequence: watermark, done: true }),
     }, {
-      pendingOperations: async () => [], localPayload: vi.fn(), localRevision: vi.fn(), acknowledge: vi.fn(), markConflict: vi.fn(), markFailure: vi.fn(), applyCloud: save, recordSuccess: vi.fn(), syncCursor: async () => null,
+      pendingOperations: async () => [], localPayload: vi.fn(), localRevision: vi.fn(), acknowledge: vi.fn(), markConflict: vi.fn(), markFailure: vi.fn(), applyCloud: save, recordSuccess: vi.fn(), syncCursor: async () => null, baselineComplete: async () => false, markBaselineComplete: vi.fn(), localProfileId: async () => null,
     })).rejects.toThrow('Account changed');
     expect(save).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
@@ -224,5 +224,26 @@ describe("Delete this account's local data", () => {
     const unclassified = userTables(raw).filter(name => !known.has(name) && !ftsTables.has(name));
     raw.close();
     expect(unclassified).toEqual([]);
+  });
+});
+
+describe('account-scoped Development clean start', () => {
+  it('discards only the selected account once and retains its new generation across account switches', async () => {
+    const generation = '11111111-1111-4111-8111-111111111111';
+    const other = 'user_CleanStartOther';
+    const makeProfile = (id: string) => ({ id, name: 'Clean start test', birth_date: '1990-01-01', height_cm: 170, start_weight: 70, target_weight: null, experience: 'Beginner', fitness_goal: 'Health', growth_goals: '', language: 'en' as const, completed_at: '2026-12-09T00:00:00.000Z' });
+    setLocalAccount(other);
+    await repo.createProfile(makeProfile('other-profile'));
+    setLocalAccount(ACCOUNT);
+    await repo.createProfile(makeProfile('obsolete-profile'));
+    expect(await adoptAccountSyncGeneration(ACCOUNT, generation)).toBe(true);
+    expect(await repo.profile()).toBeNull();
+    expect(await localSyncGeneration()).toBe(generation);
+    expect(await adoptAccountSyncGeneration(ACCOUNT, generation)).toBe(false);
+    setLocalAccount(other);
+    expect((await repo.profile())?.id).toBe('other-profile');
+    await expect(adoptAccountSyncGeneration(ACCOUNT, generation)).rejects.toThrow('identity mismatch');
+    setLocalAccount(ACCOUNT);
+    expect(await localSyncGeneration()).toBe(generation);
   });
 });

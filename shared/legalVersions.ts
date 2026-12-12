@@ -1,2 +1,2 @@
-export const TERMS_VERSION = '2026-11-18';
-export const PRIVACY_VERSION = '2026-11-18';
+export const TERMS_VERSION = '2026-12-12';
+export const PRIVACY_VERSION = '2026-12-12';

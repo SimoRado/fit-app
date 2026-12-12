@@ -11,7 +11,7 @@ export async function withUserRequestedDeletion<T>(tx: SQLiteDatabase, operation
   finally { await tx.runAsync("UPDATE sync_operation_context SET mode='maintenance' WHERE id=1"); }
 }
 
-/** Converts captured paused-backup deletes into stable outbox work inside the consent transaction. */
+/** Converts legacy local-only delete intents into stable outbox work during activation. */
 export async function materializePausedDeletionIntents(tx: Pick<SQLiteDatabase, 'getAllAsync' | 'getFirstAsync' | 'runAsync'>) {
   const intents = await tx.getAllAsync<{ kind: string; record_id: string; operation_id: string }>('SELECT kind,record_id,operation_id FROM sync_delete_intents ORDER BY created_at');
   for (const intent of intents) {

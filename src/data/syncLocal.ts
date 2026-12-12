@@ -13,7 +13,7 @@ import { historySnapshotWins, syncRecordFields } from '../../convex/syncContract
 export type SyncChoice = 'ask' | 'local' | 'enabled';
 export type { SyncKind, OutboxRow, CloudRow } from './syncOrder';
 const descriptors = Object.fromEntries(syncTables.map(t => [t.name, t])) as Record<SyncKind, typeof syncTables[number]>;
-// Kinds queued locally but not uploaded until the backend accepts them (see HABIT_HISTORY_CLOUD_BACKUP).
+// Kinds queued locally but not uploaded until the backend accepts them (see syncSchema.ts).
 const held = (column: string) => heldSyncKinds.size ? ` AND ${column} NOT IN (${[...heldSyncKinds].map(kind => `'${kind}'`).join(',')})` : '';
 const primary: Partial<Record<SyncKind, string>> = { rest_days: 'owner_id,day', favorites: 'owner_id,card_id', preferences: 'key', nutrition_preferences: 'owner_id' };
 
@@ -22,31 +22,54 @@ export async function syncChoice(): Promise<SyncChoice> {
   return row?.choice ?? 'ask';
 }
 
+export async function baselineComplete() {
+  const row = await (await db()).getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='sync_baseline_complete'");
+  return row?.value === '1' && (await syncCursor())?.phase === 'changes';
+}
+
+export async function markBaselineComplete() {
+  const d = await db();
+  await d.withExclusiveTransactionAsync(async tx => {
+    const row = await tx.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='sync_cursor'");
+    if (!row || JSON.parse(row.value)?.phase !== 'changes') throw Error('Restore baseline is incomplete');
+    await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('sync_baseline_complete','1') ON CONFLICT(key) DO UPDATE SET value='1'");
+  });
+}
+
+export async function localProfileId() {
+  const rows = await (await db()).getAllAsync<{ id: string }>('SELECT id FROM profile LIMIT 2');
+  if (rows.length > 1) throw Error('Multiple local profiles require recovery');
+  return rows[0]?.id ?? null;
+}
+
 export async function localSyncStatus() {
   const d = await db();
-  const [choice, pending, conflicts, failureCount, failures, lastCheck] = await Promise.all([
+  const [choice, pending, conflicts, failureCount, failures, lastCheck, baseline] = await Promise.all([
     syncChoice(),
     d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM sync_outbox WHERE conflict=0${held('kind')}`),
     d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM (SELECT kind,record_id FROM sync_outbox WHERE conflict=1${held('kind')} UNION SELECT kind,record_id FROM sync_conflicts)`),
     d.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM sync_outbox o JOIN sync_failures f ON f.kind=o.kind AND f.record_id=o.record_id AND f.operation_id=o.operation_id'),
     d.getAllAsync<{ kind: string; action: string; operation_id: string; category: string; detail: string; next_retry_at: number }>(`SELECT o.kind,o.action,o.operation_id,f.category,f.detail,f.next_retry_at FROM sync_outbox o JOIN sync_failures f ON f.kind=o.kind AND f.record_id=o.record_id AND f.operation_id=o.operation_id ORDER BY f.next_retry_at LIMIT 5`),
     d.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='last_cloud_check'"),
+    baselineComplete(),
   ]);
-  return { choice, pending: pending?.n ?? 0, conflicts: conflicts?.n ?? 0, failureCount: failureCount?.n ?? 0, failures, lastCheck: lastCheck?.value ?? null };
+  return { choice, pending: pending?.n ?? 0, conflicts: conflicts?.n ?? 0, failureCount: failureCount?.n ?? 0, failures, lastCheck: lastCheck?.value ?? null, baseline };
 }
 
-export async function chooseSync(choice: 'local' | 'enabled') {
+export async function activateAutomaticSync() {
   const d = await db();
   await d.withExclusiveTransactionAsync(async tx => {
-    if (choice === 'enabled') {
-      for (const table of syncTables) {
-        const key = table.key.replaceAll('NEW.', '');
-        const condition = 'whenNew' in table ? `WHERE ${table.whenNew.replaceAll('NEW.', '')}` : '';
-        await tx.execAsync(`INSERT OR IGNORE INTO sync_outbox(kind,record_id,action,operation_id) SELECT '${table.name}',${key},'upsert',lower(hex(randomblob(16))) FROM ${table.name} ${condition};`);
-      }
-      await materializePausedDeletionIntents(tx);
+    const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
+    if (control?.choice === 'enabled') return;
+    for (const table of syncTables) {
+      const key = table.key.replaceAll('NEW.', '');
+      const condition = 'whenNew' in table ? `WHERE ${table.whenNew.replaceAll('NEW.', '')}` : '';
+      const filter = `${condition ? `${condition} AND` : 'WHERE'} NOT EXISTS (SELECT 1 FROM sync_versions v WHERE v.kind='${table.name}' AND v.record_id=${key}) AND NOT EXISTS (SELECT 1 FROM sync_conflicts c WHERE c.kind='${table.name}' AND c.record_id=${key});`;
+      await tx.execAsync(`INSERT OR IGNORE INTO sync_outbox(kind,record_id,action,operation_id) SELECT '${table.name}',${key},'upsert',lower(hex(randomblob(16))) FROM ${table.name} ${filter}`);
     }
-    await tx.runAsync('UPDATE sync_control SET choice=? WHERE id=1', choice);
+    await materializePausedDeletionIntents(tx);
+    await tx.runAsync("UPDATE sync_control SET choice='enabled' WHERE id=1");
+    await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('automatic_sync_activated','1') ON CONFLICT(key) DO UPDATE SET value='1'");
   });
 }
 
@@ -241,10 +264,12 @@ export async function applyCloud(rows: CloudRow[], account: string, cursor?: Syn
     }
     assertCurrent();
     if (getLocalAccount() !== account) throw Error('Account changed during restore');
-    await tx.runAsync("UPDATE sync_control SET choice='enabled' WHERE id=1");
     if (cursor) await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('sync_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", JSON.stringify(cursor));
     // Restored habits and history are in place: fill days since the last restored snapshot, refresh today.
+    // Keep triggers suppressed while rebuilding derived history. A fresh device must not
+    // upload its locally reconstructed cache as if the user had edited it.
     await reconcileHistory(tx, dayKey());
+    await tx.runAsync("UPDATE sync_control SET choice='enabled' WHERE id=1");
   });
   return { applied, conflicts };
 }

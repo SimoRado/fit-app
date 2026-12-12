@@ -13,7 +13,8 @@ export type SyncCursor =
   | { version: 2; phase: 'snapshot'; watermark: number; cursor: string | null }
   | { version: 2; phase: 'changes'; sequence: number; watermark: number | null };
 export type SyncTransport = {
-  ensureReady: (expectedSubject: string) => Promise<{ ready: boolean; retryAfterMs?: number }>;
+  ensureReady: (expectedSubject: string) => Promise<{ ready: boolean; reason?: 'recovery_hold' | 'reset_required'; retryAfterMs?: number }>;
+  profileIdentity: (expectedSubject: string) => Promise<{ profileId: string | null; reservedId: string | null }>;
   apply: (args: { kind: SyncKind; clientId: string; payload: string | null; expectedRevision: number; operationId: string; expectedSubject: string }) => Promise<ApplyResult>;
   startSnapshot: (expectedSubject: string) => Promise<{ watermark: number }>;
   snapshotPage: (expectedSubject: string, watermark: number, cursor: string | null) => Promise<Page>;
@@ -28,6 +29,9 @@ export type SyncStore = {
   markFailure: (op: OutboxRow, category: FailureCategory, detail: string, attempts: number, retryAt: number) => Promise<void>;
   recordSuccess: (account: string) => Promise<void>;
   syncCursor: () => Promise<SyncCursor | null>;
+  baselineComplete: () => Promise<boolean>;
+  markBaselineComplete: () => Promise<void>;
+  localProfileId: () => Promise<string | null>;
   applyCloud: (rows: CloudRow[], account: string, cursor: SyncCursor, assertCurrent: () => void) => Promise<{ applied: number; conflicts: number }>;
 };
 
@@ -96,7 +100,29 @@ export async function runSyncCycle(account: string, isCurrent: () => boolean, tr
   check();
   const readiness = await transport.ensureReady(account);
   check();
-  if (!readiness.ready) return { applied: 0, conflicts: 0, incomplete: true, deferred: true };
+  if (!readiness.ready) return readiness.reason === 'recovery_hold'
+    ? { applied: 0, conflicts: 0, incomplete: true, deferred: true, recoveryHeld: true }
+    : readiness.reason === 'reset_required' ? { applied: 0, conflicts: 0, incomplete: true, deferred: true, resetRequired: true }
+    : { applied: 0, conflicts: 0, incomplete: true, deferred: true };
+
+  let baseline = await store.baselineComplete();
+  let initialApplied = 0, initialConflicts = 0;
+  if (!baseline) {
+    const remote = await transport.profileIdentity(account);
+    check();
+    const localId = await store.localProfileId();
+    check();
+    if (localId && ((remote.profileId && remote.profileId !== localId) || (remote.reservedId && remote.reservedId !== localId))) {
+      throw Error('Account profile identity conflict; local changes are preserved for recovery');
+    }
+    const first = await pullCloud(account, check, transport, store);
+    check();
+    initialApplied = first.applied; initialConflicts = first.conflicts;
+    if (first.incomplete) return { applied: initialApplied, conflicts: initialConflicts, incomplete: true };
+    await store.markBaselineComplete();
+    check();
+    baseline = true;
+  }
 
   const failed: OutboxRow[] = [];
   for (const op of await store.pendingOperations()) {
@@ -139,7 +165,7 @@ export async function runSyncCycle(account: string, isCurrent: () => boolean, tr
     const category: FailureCategory = result.status === 'quota_exceeded' ? 'quota' : result.code === 'dependency' ? 'dependency' : 'validation';
     const detail = result.status === 'quota_exceeded'
       ? result.limit === 'operations'
-        ? 'Cloud sync history reached its safety limit. Deletions still work; contact support before continuing backups.'
+        ? 'Cloud sync history reached its safety limit. Deletions still work; contact support before continuing synchronization.'
         : `Cloud storage limit reached (${result.limit}). Delete cloud records or retry after making space.`
       : result.status === 'rejected' && result.code === 'dependency' ? 'A required parent record has not synchronized.'
       : 'The server rejected this record. Review it or retry after a backend update.';
@@ -150,6 +176,6 @@ export async function runSyncCycle(account: string, isCurrent: () => boolean, tr
   check();
   const outcome = await pullCloud(account, check, transport, store);
   check();
-  await store.recordSuccess(account);
-  return outcome;
+  if (!outcome.incomplete) await store.recordSuccess(account);
+  return { ...outcome, applied: outcome.applied + initialApplied, conflicts: outcome.conflicts + initialConflicts };
 }

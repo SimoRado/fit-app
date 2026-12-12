@@ -34,13 +34,11 @@ export const habitHistorySyncTables = pick('habit_days');
 const laterTables = new Set<string>([...nutritionNames, 'habit_progress', 'habit_days']);
 const originalSyncTables = syncTables.filter(table => !laterTables.has(table.name));
 /**
- * Kinds the deployed Convex backend accepts. `habit_days` is queued locally (so nothing is lost)
- * but held back from upload until the matching `convex/` change is deployed; pushing an unknown
- * kind would fail argument validation and stall the rest of the sync cycle.
- * Flip to true in the same change that deploys `convex/syncContract.ts` with `habit_days`.
+ * Kinds the deployed Convex backend accepts. Keep this compatibility gate in step with
+ * `convex/syncContract.ts` so an unsupported table cannot stall other account changes.
  */
-export const HABIT_HISTORY_CLOUD_BACKUP = true;
-export const heldSyncKinds: ReadonlySet<string> = new Set(HABIT_HISTORY_CLOUD_BACKUP ? [] : ['habit_days']);
+export const HABIT_HISTORY_SYNC_SUPPORTED = true;
+export const heldSyncKinds: ReadonlySet<string> = new Set(HABIT_HISTORY_SYNC_SUPPORTED ? [] : ['habit_days']);
 export const syncTriggers = (tables: readonly (typeof syncTables[number])[]) => tables.flatMap(t => ['INSERT','UPDATE','DELETE'].map(event => {
   const isDelete = event === 'DELETE';
   const condition = isDelete ? ('whenOld' in t ? t.whenOld : '1') : ('whenNew' in t ? t.whenNew : '1');
@@ -54,7 +52,7 @@ CREATE TABLE IF NOT EXISTS sync_versions (kind TEXT NOT NULL, record_id TEXT NOT
 ${syncTriggers(originalSyncTables)}
 `;
 
-/** Additive migration: only explicitly tagged user deletes while backup is paused become intent. */
+/** Legacy local-only delete intent migration; retained to preserve explicit old deletions. */
 export const syncDeletionIntentMigration = `
 CREATE TABLE IF NOT EXISTS sync_delete_intents(kind TEXT NOT NULL, record_id TEXT NOT NULL, base_revision INTEGER NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(kind,record_id));
 CREATE TABLE IF NOT EXISTS sync_operation_context(id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL CHECK(mode IN ('maintenance','user_delete')));

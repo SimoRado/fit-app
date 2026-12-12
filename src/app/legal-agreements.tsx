@@ -7,7 +7,7 @@ import { adultAdEligible } from '../services/adAgeEligibility';
 import { repo } from '../data/db';
 import { useApp } from '../state/app';
 import { Button, Card, message, Page, styles } from '../ui/components';
-import { LegalAgreementChoice } from '../ui/LegalAgreements';
+import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
 import { Text } from '../ui/LocalizedText';
 
 /** One-time current-Terms acceptance for an existing local adult profile. */
@@ -15,11 +15,12 @@ export default function LegalAgreements() {
   const { profile, refresh } = useApp();
   const accept = useMutation(api.eligibility.accept);
   const [checked, setChecked] = useState(false), [busy, setBusy] = useState(false);
+  const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false);
   async function continueToApp() {
-    if (!checked || !profile || !adultAdEligible(profile.birth_date) || busy) return;
+    if (!checked || !healthSyncAuthorized || !profile || !adultAdEligible(profile.birth_date) || busy) return;
     setBusy(true);
     try {
-      await accept({ birthDate: profile.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true });
+      await accept({ birthDate: profile.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized });
       await repo.setPreference('terms_accepted_version', TERMS_VERSION);
       await refresh();
       router.replace('/(tabs)');
@@ -28,7 +29,7 @@ export default function LegalAgreements() {
   }
   return <Page title="Review our terms">
     <Text style={styles.muted}>Your existing fitness records remain on this device. Please review the current terms before continuing.</Text>
-    <Card><LegalAgreementChoice checked={checked} onChange={setChecked}/></Card>
-    <Button title={busy ? 'Saving…' : 'Continue'} disabled={!checked || busy} onPress={continueToApp}/>
+    <Card><LegalAgreementChoice checked={checked} onChange={setChecked}/><HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/></Card>
+    <Button title={busy ? 'Saving…' : 'Continue'} disabled={!checked || !healthSyncAuthorized || busy} onPress={continueToApp}/>
   </Page>;
 }

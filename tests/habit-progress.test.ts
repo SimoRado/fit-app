@@ -123,7 +123,7 @@ describe('SQLite: atomic progress, completion records, sync queue', () => {
     await repo.addHabitAmount('water', day(), -1);
     expect(raw.prepare('SELECT count(*) n FROM habit_progress').get()).toEqual({ n: 0 });
   });
-  it('queues one progress upsert and the completion for cloud backup', async () => {
+  it('queues one progress upsert and the completion for account synchronization', async () => {
     for (let i = 0; i < 3; i++) await repo.addHabitAmount('water', day(), 1);
     const queue = raw.prepare("SELECT kind, record_id, action FROM sync_outbox WHERE kind IN ('habit_progress','habit_completions') ORDER BY kind").all();
     expect(queue).toEqual([{ kind: 'habit_completions', record_id: `water:${day()}`, action: 'upsert' }, { kind: 'habit_progress', record_id: `water:${day()}`, action: 'upsert' }]);

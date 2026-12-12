@@ -31,6 +31,7 @@ import { REST_PREFERENCE_KEY, formatRestSeconds, parseRestSeconds } from '../../
 import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
 import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMonth } from '../../ui/ProgressCalendar';
 import { dayLabel, type CalendarCell, type MiniCell } from '../../ui/HistoryCalendar';
+import { localize } from '../../core/i18n';
 
 /** Workout day → shared calendar tile: done = full colour, rest = light + moon, planned = dumbbell, otherwise neutral. */
 function workoutCell(status: WorkoutDay, today: string, locale: string): CalendarCell {
@@ -235,13 +236,16 @@ export default function Workouts() {
       <View style={{ flex: 1 }}><Button title={todayPlan?.kind === 'rest' ? 'Undo rest day' : 'Rest day'} kind="ghost" onPress={() => todayPlan?.kind === 'rest' ? (todayPlan.oneOff ? saveSchedule({ rest: { day: today, on: false } }) : saveDay(today, { kind: 'none' })) : saveDay(today, { kind: 'rest' })}/></View>
     </View>
 
-    {/* Default rest between sets: a compact setting, not a card. */}
-    <Pressable accessibilityRole="button" accessibilityLabel={`Rest timer, ${formatRestSeconds(restSeconds)} between sets`} hitSlop={6} onPress={() => setRestSheet(true)}
-      style={{ alignSelf: 'flex-start', minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: p.light ? p.soft1 : p.card2 }}>
-      <Ionicons name="timer-outline" size={15} color={p.text}/>
-      <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 12.5 }}>Rest timer</Text>
-      <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{formatRestSeconds(restSeconds)}</Text>
-      <Ionicons name="chevron-forward" size={13} color={p.muted}/>
+    {/* Rest duration setting. The full flat row opens the existing timer sheet. */}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${localize('Rest timer', language)}, ${formatRestSeconds(restSeconds)} ${localize('Between sets', language)}`} hitSlop={4} onPress={() => setRestSheet(true)}
+      style={{ minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 20, backgroundColor: p.c8, borderWidth: 1, borderColor: p.c8Line }}>
+      <IconBox icon="timer-outline" size={40} radius={13} background={p.soft1} color={p.accent}/>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 15 }}>Rest timer</Text>
+        <Text numberOfLines={1} style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 11.5 }}>Between sets</Text>
+      </View>
+      <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 13, fontVariant: ['tabular-nums'] }}>{formatRestSeconds(restSeconds)}</Text>
+      <Ionicons name="chevron-forward" size={16} color={p.muted}/>
     </Pressable>
 
     {/* History (`.wa-rec`) */}

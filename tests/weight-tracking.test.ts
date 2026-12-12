@@ -177,7 +177,7 @@ describe('SQLite: weigh-in writes go through the today-only rule', () => {
     expect(after?.id).not.toBe(before?.id);
     expect(rows().map(r => [r.day, r.kg])).toEqual([['2026-11-17', 76.1], ['2026-11-18', 76.4], ['2026-11-19', 76.2]]);
   });
-  it('today’s entry can still be deleted and edits are queued for cloud backup as the same record', async () => {
+  it('today’s entry can still be deleted and edits are queued for account synchronization as the same record', async () => {
     const saved = await repo.saveTodayWeight('p1', 76.4);
     await repo.saveTodayWeight('p1', 76.3);
     const queued = raw.prepare("SELECT record_id, action FROM sync_outbox WHERE kind='weights'").all() as { record_id: string; action: string }[];

@@ -135,13 +135,14 @@ describe('final onboarding legal acknowledgment', () => {
   const legal = source('src/ui/LegalAgreements.tsx');
   it('sits on the final step, unchecked by default, and gates Continue', () => {
     expect(onboarding).toContain('const [legalAccepted, setLegalAccepted] = useState(false)');
-    expect(onboarding).toContain('<Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/></Card>');
+    expect(onboarding).toContain('<Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/><HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/></Card>');
+    expect(onboarding).toContain('const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false)');
     expect(onboarding).toContain('disabled={step === 3 ? !ready : busy || ageBlocked || startingBlocked}');
     expect(onboarding).toContain('canBeginProfile(legalAccepted, busy)');
   });
   it('persists versions through the existing server and local flow before creating the profile', () => {
     const accept = onboarding.indexOf('await acceptEligibility({'), create = onboarding.indexOf('await repo.createProfile(profile)');
-    expect(onboarding).toContain('termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true');
+    expect(onboarding).toContain('termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized');
     expect(accept).toBeGreaterThan(-1);
     expect(create).toBeGreaterThan(accept);
     expect(onboarding).toContain("await repo.setPreference('terms_accepted_version', TERMS_VERSION)");

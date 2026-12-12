@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ageOnDay, adultOnDay } from '../shared/ageEligibility';
 import { dayInZone } from '../convex/security';
-import { accessDestination } from '../src/core/accessGate';
+import { accessDestination, offlineAccessDestination } from '../src/core/accessGate';
 import { accountAdEligible } from '../src/services/adAgeEligibility';
 import { TERMS_VERSION } from '../shared/legalVersions';
 
@@ -38,6 +38,13 @@ describe('18+ calendar eligibility', () => {
     expect(accessDestination({ ...base, serverRecorded: true, serverAdult: false })).toBe('/age-hold');
     expect(accessDestination({ ...base, serverTermsAccepted: false })).toBe('/legal-agreements');
     expect(accessDestination(base)).toBe('/(tabs)');
+  });
+  it('keeps an established adult local account usable while Convex is offline', () => {
+    const account = { birthDate: '1990-01-01', hasProfile: true, ageRejected: false, legalAccepted: true, today: '2026-11-18' };
+    expect(offlineAccessDestination(account)).toBe('/(tabs)');
+    expect(offlineAccessDestination({ ...account, hasProfile: false })).toBe('/onboarding');
+    expect(offlineAccessDestination({ ...account, legalAccepted: false })).toBe('/legal-agreements');
+    expect(offlineAccessDestination({ ...account, birthDate: '2010-01-01' })).toBe('/age-hold');
   });
   it('keeps ads disabled until both local and server adult and Terms checks pass', () => {
     const base = { authenticated: true, birthDate: '1990-01-01', legalAccepted: true, ageRejected: false, serverAdult: true, serverTermsVersion: TERMS_VERSION };

@@ -290,7 +290,7 @@ export function EditProfileSheet({ close, onSaved }: { close: Close; onSaved: ()
     <View style={{ marginTop: 6 }}><Button title={busy ? 'Saving…' : 'Save profile'} disabled={busy} onPress={save}/></View>
     <Pressable accessibilityRole="button" onPress={() => close(() => router.push('/account'))} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
       <Ionicons name="person-circle-outline" size={17} color={p.accent}/>
-      <Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 13 }}>Sign-in account, cloud backup & data</Text>
+      <Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 13 }}>Sign-in account and data</Text>
     </Pressable>
   </View>;
 }

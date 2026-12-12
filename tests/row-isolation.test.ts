@@ -33,7 +33,7 @@ describe('row-level-equivalent Convex isolation', () => {
     await expect(t.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: operation('0'), expectedSubject: 'user_A' })).rejects.toThrow('Authentication required');
   });
 
-  it('prevents a second identity from reading, deleting, or attaching nested records to another account backup', async () => {
+  it('prevents a second identity from reading, deleting, or attaching nested records to another account', async () => {
     const t = convexTest(schema, modules);
     const alice = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     const bob = t.withIdentity({ subject: 'user_B', issuer: 'https://clerk.example' });

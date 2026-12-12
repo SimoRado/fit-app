@@ -4,20 +4,20 @@ import { ClerkProvider, useAuth } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { ConvexHttpClient } from 'convex/browser';
-import { ConvexReactClient, useConvexAuth, useQuery } from 'convex/react';
+import { ConvexReactClient, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { Stack } from 'expo-router';
 import Constants from 'expo-constants';
 import * as Sentry from '@sentry/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../state/app';
-import { getLocalAccount, removeLocalAccountData, setLocalAccount } from '../data/db';
+import { adoptAccountSyncGeneration, getLocalAccount, localSyncGeneration, removeLocalAccountData, setLocalAccount } from '../data/db';
 import { setActiveLanguage } from '../core/i18n';
 import { AppFonts } from '../ui/fonts';
 import { MotionProvider, useFormScreenAnimation, useStackAnimation } from '../ui/motion';
 import { SubscriptionProvider } from '../state/subscriptions';
 import { motivationScreenOptions } from '../ui/screenOptions';
 import { AdEligibilityBridge } from '../state/AdEligibilityBridge';
-import { SyncProvider } from '../state/sync';
+import { SyncProvider, useSync } from '../state/sync';
 import { clearAccountReminders } from '../services/reminders';
 import { useVoltTheme, VoltThemeProvider } from '../ui/VoltThemeProvider';
 import { authDiagnostic } from '../core/runtime';
@@ -28,13 +28,15 @@ import { cleanCompletedDeletion, type DeletionCleanupStep } from '../data/deleti
 import { accountDeletionView, blockAccountForDeletion, unblockAccountAfterRejectedDeletion, useAccountDeletionBlocked } from '../data/deletionLifecycle';
 import { DeletionProgress } from '../ui/DeletionProgress';
 import { clearMonitoringUser, reportFailure } from '../core/monitoring';
-import { accessDestination } from '../core/accessGate';
+import { accessDestination, offlineAccessDestination } from '../core/accessGate';
 import { allowsClerkPublishableKey, usesExpectedConvexDeployment, validateCubyfitAuthConfiguration } from '../core/productionConfig';
 import { dayKey } from '../core/date';
-import { TERMS_VERSION } from '../../shared/legalVersions';
+import { PRIVACY_VERSION, TERMS_VERSION } from '../../shared/legalVersions';
 import { WidgetBridge } from '../widgets/WidgetBridge';
 import { invalidateWidgetAccount, retryFailedWidgetCleanup } from '../widgets/publisher';
 import { MonitoringRouterBridge } from '../ui/MonitoringRouterBridge';
+import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
+import { Text as LocalizedText } from '../ui/LocalizedText';
 
 function RenderError({ retry }: { error: Error; retry: () => Promise<void> }) {
   const { palette } = useVoltTheme();
@@ -91,8 +93,31 @@ const deletionCompletionClient = configError ? null : new ConvexHttpClient(conve
 
 function Loading() { const { palette } = useVoltTheme(); return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center' }}><ActivityIndicator color={palette.accent}/></View>; }
 
+function AccountDataAuthorization() {
+  const { palette } = useVoltTheme();
+  const { signOut } = useAuth();
+  const authorize = useMutation(api.eligibility.authorizeHealthSync);
+  const [checked, setChecked] = useState(false);
+  const [legalChecked, setLegalChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center', padding: 24, gap: 18 }}>
+    <LocalizedText style={{ color: palette.text, fontSize: 24, fontWeight: '700' }}>Account data authorization</LocalizedText>
+    <LocalizedText style={{ color: palette.muted }}>Your existing fitness data is saved with your account. Cubyfit will restore it to this device and keep it synchronized when connected.</LocalizedText>
+    <LegalAgreementChoice checked={legalChecked} onChange={setLegalChecked}/>
+    <HealthDataSyncChoice checked={checked} onChange={setChecked}/>
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !checked || !legalChecked || busy }} disabled={!checked || !legalChecked || busy} onPress={() => { setBusy(true); setError(false); void authorize({ authorized: true, agreed: true, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION }).catch(() => setError(true)).finally(() => setBusy(false)); }} style={{ backgroundColor: palette.accent, borderRadius: 16, padding: 14, opacity: checked && legalChecked ? 1 : 0.5 }}><LocalizedText style={{ color: palette.accentText, textAlign: 'center', fontWeight: '700' }}>{busy ? 'Saving…' : 'Continue'}</LocalizedText></Pressable>
+    {error && <LocalizedText style={{ color: palette.muted }}>Authorization could not be saved. Please try again when connected.</LocalizedText>}
+    <Pressable accessibilityRole="button" onPress={() => { void signOut(); }}><LocalizedText style={{ color: palette.muted, textAlign: 'center' }}>Sign out</LocalizedText></Pressable>
+  </View>;
+}
+
 function LocalAccount({ userId, children }: { userId: string; children: React.ReactNode }) {
   const { palette } = useVoltTheme();
+  const { isAuthenticated } = useConvexAuth();
+  const resetTarget = __DEV__ && process.env.EXPO_PUBLIC_CUBYFIT_DEV_RESET_SUBJECT === userId;
+  const remoteGeneration = useQuery(api.sync.accountResetGeneration, resetTarget && isAuthenticated ? { expectedSubject: userId } : 'skip');
+  const authReady = !resetTarget || isAuthenticated;
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -100,10 +125,23 @@ function LocalAccount({ userId, children }: { userId: string; children: React.Re
     let active = true;
     setLocalAccount(userId); setReady(false); setError(false);
     authDiagnostic('local account preparation started', {}, 'NAVIGATION');
-    void clearAccountReminders().then(() => { if (active) { authDiagnostic('local account preparation complete', {}, 'NAVIGATION'); setReady(true); } }).catch(cause => { if (active) { reportFailure('account-reminders', cause); authDiagnostic('local account preparation failed', {}, 'NAVIGATION'); setError(true); } });
+    void (async () => {
+      await clearAccountReminders();
+      if (resetTarget) {
+        const localGeneration = await localSyncGeneration();
+        if (!localGeneration) {
+          if (!authReady || remoteGeneration === undefined) return;
+          if (!remoteGeneration) throw Error('Development clean start marker is unavailable');
+          await adoptAccountSyncGeneration(userId, remoteGeneration);
+        } else if (remoteGeneration && remoteGeneration !== localGeneration) {
+          await adoptAccountSyncGeneration(userId, remoteGeneration);
+        }
+      }
+      if (active) { authDiagnostic('local account preparation complete', {}, 'NAVIGATION'); setReady(true); }
+    })().catch(cause => { if (active) { reportFailure('account-preparation', cause); authDiagnostic('local account preparation failed', {}, 'NAVIGATION'); setError(true); } });
     return () => { active = false; setLocalAccount(null); };
-  }, [userId, retry]);
-  if (error) return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center', alignItems: 'center', gap: 20, padding: 24 }}><Text style={{ color: palette.text, textAlign: 'center' }}>Could not clear reminders from the previous account.</Text><Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)}><Text style={{ color: palette.accent }}>Retry</Text></Pressable></View>;
+  }, [userId, retry, authReady, resetTarget, remoteGeneration]);
+  if (error) return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center', alignItems: 'center', gap: 20, padding: 24 }}><Text style={{ color: palette.text, textAlign: 'center' }}>Could not prepare this account. Check the connection and retry.</Text><Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)}><Text style={{ color: palette.accent }}>Retry</Text></Pressable></View>;
   return ready ? <AppProvider key={userId}><SyncProvider><AdEligibilityBridge>{children}</AdEligibilityBridge></SyncProvider></AppProvider> : <Loading/>;
 }
 
@@ -114,10 +152,26 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
   const { palette } = useVoltTheme();
   const { ready, profile, legalAccepted, ageRejected } = useApp();
   const { isAuthenticated } = useConvexAuth();
+  const sync = useSync();
   const remoteEligibility = useQuery(api.eligibility.current, isAuthenticated ? {} : 'skip');
+  const remoteProfile = useQuery(api.sync.profileIdentity, isAuthenticated && userId && !profile ? { expectedSubject: userId } : 'skip');
   if (!ready) return <Loading/>;
-  if (!isAuthenticated || remoteEligibility === undefined) return <Loading/>;
-  const destination = accessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, serverRecorded: remoteEligibility.acceptedAt !== null, serverAdult: remoteEligibility.adult, serverTermsAccepted: remoteEligibility.termsVersion === TERMS_VERSION, serverRejected: remoteEligibility.rejected, today: dayKey() });
+  const eligibilityBlocked = Boolean(remoteEligibility && (remoteEligibility.rejected || (remoteEligibility.acceptedAt && !remoteEligibility.adult)));
+  if (!eligibilityBlocked && !profile && !sync.baseline && remoteProfile?.profileId && remoteEligibility && !remoteEligibility.healthSyncAuthorized) return <AccountDataAuthorization/>;
+  if (!eligibilityBlocked && !profile && !sync.baseline && remoteProfile && !remoteProfile.profileId && remoteEligibility) {
+    // The authenticated server has confirmed there is no existing profile.
+    // New onboarding can collect the required authorization before any upload.
+  } else if (!eligibilityBlocked && !profile && !sync.baseline) return <View style={{ flex: 1, backgroundColor: palette.bg, justifyContent: 'center', padding: 24, gap: 14 }}>
+    <ActivityIndicator color={palette.accent}/>
+    <LocalizedText style={{ color: palette.text, fontSize: 20, fontWeight: '700' }}>{sync.phase === 'offline' || sync.phase === 'error' ? 'Connection needed to open your account' : 'Checking and restoring your account…'}</LocalizedText>
+    <LocalizedText style={{ color: palette.muted }}>{sync.phase === 'offline' || sync.phase === 'error' ? 'Your data remains saved on this device. Cubyfit will continue automatically when the connection returns.' : 'Your data remains saved on this device while we check your account.'}</LocalizedText>
+  </View>;
+  const localDestination = offlineAccessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, today: dayKey() });
+  if ((!isAuthenticated || remoteEligibility === undefined) && localDestination !== '/(tabs)') return <Loading/>;
+  const baseDestination = isAuthenticated && remoteEligibility !== undefined
+    ? accessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, serverRecorded: remoteEligibility.acceptedAt !== null, serverAdult: remoteEligibility.adult, serverTermsAccepted: remoteEligibility.termsVersion === TERMS_VERSION, serverRejected: remoteEligibility.rejected, today: dayKey() })
+    : localDestination;
+  const destination = baseDestination === '/(tabs)' && remoteEligibility && !remoteEligibility.healthSyncAuthorized ? '/legal-agreements' : baseDestination;
   const hold = destination === '/age-hold';
   const needsAgreement = destination === '/legal-agreements';
   const appAllowed = destination === '/(tabs)';

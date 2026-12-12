@@ -69,6 +69,14 @@ export const migrations = [
   `CREATE TABLE IF NOT EXISTS sync_conflicts (kind TEXT NOT NULL, record_id TEXT NOT NULL, payload TEXT, revision INTEGER NOT NULL, deleted INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(kind,record_id));`,
   syncDeletionIntentMigration,
   `CREATE TABLE workout_rest_timers (workout_id TEXT PRIMARY KEY REFERENCES workouts(id) ON DELETE CASCADE, owner_id TEXT NOT NULL REFERENCES profile(id) ON DELETE CASCADE, ends_at_ms INTEGER NOT NULL CHECK(ends_at_ms>0));`,
+  // Overall calendar and existing completed-workout reads need indexed day and set lookups.
+  `CREATE INDEX IF NOT EXISTS workouts_owner_day ON workouts(owner_id,day);
+   CREATE INDEX IF NOT EXISTS workout_exercises_workout ON workout_exercises(workout_id);
+   CREATE INDEX IF NOT EXISTS workout_sets_exercise_completed ON workout_sets(workout_exercise_id,completed);`,
+  // Record the prior device choice once. A prior explicit local-only choice needs a
+  // separate privacy transition; later app launches must never reinterpret it.
+  `INSERT OR IGNORE INTO sync_meta(key,value) SELECT 'automatic_sync_legacy_choice',choice FROM sync_control WHERE id=1;
+   INSERT OR IGNORE INTO sync_meta(key,value) VALUES ('automatic_sync_migration_version','1');`,
 ] as const;
 
 /**

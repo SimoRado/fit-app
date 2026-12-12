@@ -1,26 +1,29 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useAuth } from '@clerk/expo';
-import { useConvex, useConvexAuth } from 'convex/react';
+import { useConvex, useConvexAuth, useQuery } from 'convex/react';
 import { api } from '../../convex/_generated/api';
-import { getLocalAccount, getLocalDataEpoch } from '../data/db';
-import { acknowledge, applyCloud, chooseSync, localPayload, localRevision, localSyncStatus, markConflict, markFailure, pendingOperations, recordSyncSuccess, retrySyncFailures, syncCursor, type SyncChoice } from '../data/syncLocal';
+import { getLocalAccount, getLocalDataEpoch, localSyncGeneration } from '../data/db';
+import { acknowledge, activateAutomaticSync, applyCloud, baselineComplete, localPayload, localProfileId, localRevision, localSyncStatus, markBaselineComplete, markConflict, markFailure, pendingOperations, recordSyncSuccess, syncCursor, type SyncChoice } from '../data/syncLocal';
 import { runSyncCycle } from '../services/syncEngine';
 import { syncPollDelayMs } from '../services/syncFailures';
 import { useApp } from './app';
 import { reportFailure } from '../core/monitoring';
+import { PRIVACY_VERSION, TERMS_VERSION } from '../../shared/legalVersions';
 
-type Phase = 'local' | 'waiting' | 'syncing' | 'synced' | 'offline' | 'error' | 'conflict';
+type Phase = 'local' | 'waiting' | 'syncing' | 'synced' | 'offline' | 'error' | 'conflict' | 'held';
 type Failure = { kind: string; action: string; operation_id: string; category: string; detail: string; next_retry_at: number };
-type State = { phase: Phase; choice: SyncChoice; pending: number; conflicts: number; failureCount: number; failures: Failure[]; lastCheck: string | null; error: string | null; enable: () => Promise<void>; keepLocal: () => Promise<void>; retry: () => Promise<void> };
+type State = { phase: Phase; choice: SyncChoice; baseline: boolean; pending: number; conflicts: number; failureCount: number; failures: Failure[]; lastCheck: string | null; error: string | null };
 const Context = createContext<State | null>(null);
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const { userId } = useAuth();
   const { isAuthenticated } = useConvexAuth();
   const client = useConvex();
+  const remoteEligibility = useQuery(api.eligibility.current, isAuthenticated ? {} : 'skip');
   const { revision, refresh, profile, legalAccepted, ageRejected } = useApp();
   const [choice, setChoice] = useState<SyncChoice>('ask');
+  const [baseline, setBaseline] = useState(false);
   const [pending, setPending] = useState(0);
   const [conflicts, setConflicts] = useState(0);
   const [failureCount, setFailureCount] = useState(0);
@@ -56,19 +59,22 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       try {
         const status = await localSyncStatus();
         if (!current()) return;
-        setChoice(status.choice); setPending(status.pending); setConflicts(status.conflicts); setFailureCount(status.failureCount); setFailures(status.failures); setLastCheck(status.lastCheck);
+        setChoice(status.choice); setBaseline(status.baseline); setPending(status.pending); setConflicts(status.conflicts); setFailureCount(status.failureCount); setFailures(status.failures); setLastCheck(status.lastCheck);
         pollDelayMs.current = syncPollDelayMs(foreground, false, status.pending, status.failureCount) ?? 120_000;
         if (ageRejected || (profile && !legalAccepted)) { setPhase('waiting'); return; }
-        if (status.choice !== 'enabled') { setPhase('local'); return; }
         if (!isAuthenticated) { setPhase('waiting'); return; }
+        if (!remoteEligibility?.healthSyncAuthorized || remoteEligibility.termsVersion !== TERMS_VERSION || remoteEligibility.privacyVersion !== PRIVACY_VERSION) { setPhase('waiting'); return; }
+        if (status.choice !== 'enabled') { await activateAutomaticSync(); if (!current()) return; setChoice('enabled'); }
         setPhase('syncing'); setError(null);
+        const expectedGeneration = await localSyncGeneration();
         const applied = await runSyncCycle(owner!, current, {
-          ensureReady: expectedSubject => client.mutation(api.sync.ensureReady, { expectedSubject }),
-          apply: args => client.mutation(api.sync.apply, args),
+          ensureReady: expectedSubject => client.mutation(api.sync.ensureReady, { expectedSubject, expectedGeneration }),
+          profileIdentity: expectedSubject => client.query(api.sync.profileIdentity, { expectedSubject }),
+          apply: args => client.mutation(api.sync.apply, { ...args, expectedGeneration }),
           startSnapshot: expectedSubject => client.query(api.sync.startSnapshot, { expectedSubject }),
           snapshotPage: (expectedSubject, watermark, cursor) => client.query(api.sync.snapshotPage, { expectedSubject, watermark, paginationOpts: { numItems: 50, cursor } }),
           changes: (expectedSubject, afterSequence, watermark) => client.query(api.sync.changes, { expectedSubject, afterSequence, watermark }),
-        }, { pendingOperations, localPayload, localRevision,
+        }, { pendingOperations, localPayload, localRevision, localProfileId, baselineComplete, markBaselineComplete,
           acknowledge: (op, revision) => acknowledge(op, revision, owner!, assertCurrent),
           markConflict: op => markConflict(op, owner!, assertCurrent),
           markFailure: (op, category, detail, attempts, retryAt) => markFailure(op, category, detail, attempts, retryAt, owner!, assertCurrent),
@@ -79,9 +85,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (applied.applied) await refresh();
         const after = await localSyncStatus();
         if (!current()) return;
-        setPending(after.pending); setConflicts(after.conflicts); setFailureCount(after.failureCount); setFailures(after.failures); setLastCheck(after.lastCheck);
-        setPhase(after.conflicts ? 'conflict' : after.failures.some(f => ['validation', 'auth', 'quota', 'upgrade'].includes(f.category)) ? 'error' : after.pending || applied.incomplete ? 'waiting' : 'synced');
-        pollDelayMs.current = syncPollDelayMs(foreground, Boolean(applied.incomplete), after.pending, after.failureCount) ?? 120_000;
+        setPending(after.pending); setConflicts(after.conflicts); setFailureCount(after.failureCount); setFailures(after.failures); setLastCheck(after.lastCheck); setBaseline(after.baseline);
+        const recoveryHeld = 'recoveryHeld' in applied && applied.recoveryHeld;
+        const resetRequired = 'resetRequired' in applied && applied.resetRequired;
+        setError(recoveryHeld ? 'Account synchronization is paused for recovery. Changes remain on this device.' : resetRequired ? 'Restart the app to finish preparing account synchronization.' : null);
+        setPhase(recoveryHeld ? 'held' : resetRequired ? 'error' : after.conflicts ? 'conflict' : after.failures.some(f => ['validation', 'auth', 'quota', 'upgrade'].includes(f.category)) ? 'error' : after.pending || applied.incomplete || !after.baseline ? 'waiting' : 'synced');
+        pollDelayMs.current = recoveryHeld || resetRequired ? 60_000 : syncPollDelayMs(foreground, Boolean(applied.incomplete), after.pending, after.failureCount) ?? 120_000;
       } catch (cause) {
         if (current()) {
           const detail = cause instanceof Error ? cause.message : '';
@@ -99,11 +108,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     const kick = setTimeout(() => { void run(); }, 1500);
     const timer = setInterval(() => { if (Date.now() - lastRunAt.current >= pollDelayMs.current) void run(); }, 5000);
     return () => { active = false; clearTimeout(kick); clearInterval(timer); };
-  }, [client, isAuthenticated, userId, revision, nonce, refresh, profile, legalAccepted, ageRejected, foreground]);
+  }, [client, isAuthenticated, remoteEligibility?.healthSyncAuthorized, remoteEligibility?.termsVersion, remoteEligibility?.privacyVersion, userId, revision, nonce, refresh, profile, legalAccepted, ageRejected, foreground]);
 
-  async function enable() { await chooseSync('enabled'); setChoice('enabled'); setNonce(value => value + 1); }
-  async function keepLocal() { await chooseSync('local'); setChoice('local'); setPhase('local'); setNonce(value => value + 1); }
-  async function retry() { await retrySyncFailures(); setNonce(value => value + 1); }
-  return <Context.Provider value={{ phase, choice, pending, conflicts, failureCount, failures, lastCheck, error, enable, keepLocal, retry }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ phase, choice, baseline, pending, conflicts, failureCount, failures, lastCheck, error }}>{children}</Context.Provider>;
 }
 export function useSync() { const value = useContext(Context); if (!value) throw Error('SyncProvider missing'); return value; }

@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, query } from './_generated/server';
 import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
 
-const privateTables = ['ageRejections', 'eligibility', 'profiles', 'habits', 'habitCompletions', 'missions', 'missionCompletions', 'exercises', 'routines', 'workouts', 'weights', 'measurements', 'restDays', 'favorites', 'preferences', 'syncRecords', 'syncOperations', 'syncState', 'securityRateLimits', 'appleDeletionChallenges'] as const;
+const privateTables = ['ageRejections', 'eligibility', 'syncRecords', 'syncOperations', 'syncState', 'syncProfileReservations', 'syncResetGenerations', 'securityRateLimits', 'appleDeletionChallenges'] as const;
 const workStage = v.union(v.literal('cloud_pending'), v.literal('revenuecat_pending'), v.literal('clerk_pending'));
 const appleRevocation = v.union(v.literal('not_applicable'), v.literal('revoked'), v.literal('manual_required'));
 // RevenueCat can require four sequential requests at 15 seconds each; allow ample
@@ -101,7 +101,7 @@ export const cleanBatch = internalMutation({ args: { jobId: v.id('deletionJobs')
   const job = await ctx.db.get(jobId);
   if (!job || job.stage !== 'cloud_pending' || (job.generation ?? 0) !== generation || job.leaseToken !== leaseToken) return null;
   for (const table of privateTables) {
-    const rows = await ctx.db.query(table as 'profiles').withIndex('by_owner', q => q.eq('owner', job.owner)).take(50);
+    const rows = await ctx.db.query(table).withIndex('by_owner', q => q.eq('owner', job.owner)).take(50);
     if (!rows.length) continue;
     for (const row of rows) await ctx.db.delete(row._id);
     const nextGeneration = generation + 1;

@@ -26,9 +26,7 @@ export default function Account() {
       <Text style={styles.label}>Account name</Text><Field label="First name" value={name} onChangeText={setName}/><Field label="Last name" value={lastName} onChangeText={setLastName}/><Button title="Save account name" onPress={save}/>
     </Card>
     <Card><Text style={styles.label}>Cloud connection</Text><Text style={styles.text}>{connected ? 'Connected to your account' : isLoading ? 'Connecting…' : 'Offline or awaiting authentication'}</Text>
-      <Text style={styles.muted}>{sync.choice === 'enabled'
-        ? `Cloud backup is enabled. Pending changes: ${sync.pending}; conflicts: ${sync.conflicts}. Fitness data remains on this device first.`
-        : 'Your fitness data is stored on this device. Open Data & Privacy to enable cloud backup.'}</Text></Card>
+      <Text style={styles.muted}>Fitness data is saved on this device and automatically synchronized with your account when connected. {sync.phase === 'synced' && sync.baseline ? 'Up to date.' : sync.phase === 'offline' ? 'Offline changes remain saved here.' : sync.phase === 'held' && __DEV__ ? 'Account synchronization is paused for recovery.' : 'Synchronization is in progress or temporarily unavailable.'}</Text></Card>
     <Card><Text style={styles.label}>Account settings</Text>
       <Button title="Fitness profile" kind="ghost" onPress={() => router.navigate('/(tabs)/profile')}/>
       <Button title="Cubyfit Pro" kind="ghost" onPress={() => router.push('/paywall')}/>

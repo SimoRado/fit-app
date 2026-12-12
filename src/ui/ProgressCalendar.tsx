@@ -12,6 +12,8 @@ import { CalendarMiniMonth, CalendarMonthGrid, HistoryScale, NavRow, UpgradeProm
 import { fromDay } from '../core/date';
 import { guardMonth, type CalendarAccess } from '../core/calendarAccess';
 import { monthKey, shiftMonth, yearMonths } from '../core/habitHistory';
+import { useApp } from '../state/app';
+import { localize } from '../core/i18n';
 
 /**
  * The one calendar system used by Habits, Workouts and Nutrition: two header buttons
@@ -41,9 +43,10 @@ export type CalendarMonthState = ReturnType<typeof useCalendarMonth>;
 
 /** [Year] [Month] header buttons. Placed immediately left of the page's main action. */
 export function CalendarButtons({ onYear, onMonth, yearLocked }: { onYear: () => void; onMonth: () => void; yearLocked: boolean }) {
+  const { language } = useApp();
   return <>
-    <CircleButton icon="grid-outline" label={yearLocked ? 'Year calendar, Cubyfit Pro' : 'Year calendar'} onPress={onYear}/>
-    <CircleButton icon="calendar-outline" label="Month calendar" onPress={onMonth}/>
+    <CircleButton icon="grid-outline" label={localize(yearLocked ? 'Year calendar, Cubyfit Pro' : 'Year calendar', language)} onPress={onYear}/>
+    <CircleButton icon="calendar-outline" label={localize('Month calendar', language)} onPress={onMonth}/>
   </>;
 }
 

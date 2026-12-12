@@ -2,8 +2,9 @@ import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
-import { day, requireOwner, timestamp } from './security';
+import { day, requireAuthenticatedOwner, requireOwner, timestamp } from './security';
 import { historySnapshotWins, kinds, syncRecordFields, type Kind } from './syncContract';
+import { PRIVACY_VERSION } from '../shared/legalVersions';
 
 const kind = v.union(...kinds.map(v.literal));
 const parent: Partial<Record<Kind, { kind: Kind; field: string }>> = {
@@ -110,6 +111,7 @@ const MAX_PAYLOAD_CHARS = 20_000;
 const RATE_BURST = 200;
 const RATE_PER_MS = 20 / 1000;
 const PAGE_LIMIT = 50;
+const SYNC_PAUSE_RETRY_MS = 60_000;
 
 function utf8Bytes(value: string) { return new TextEncoder().encode(value).length; }
 function canonical(value: unknown): string {
@@ -134,6 +136,31 @@ async function ensureBoundOwner(ctx: Pick<QueryCtx | MutationCtx, 'auth' | 'db'>
   if (!identity || identity.subject !== expectedSubject) throw Error('Sync account mismatch');
   return owner;
 }
+async function ensureAuthenticatedBoundOwner(ctx: Pick<QueryCtx | MutationCtx, 'auth' | 'db'>, expectedSubject: string) {
+  if (!expectedSubject || expectedSubject.length > 255) throw Error('Sync protocol upgrade required');
+  const owner = await requireAuthenticatedOwner(ctx);
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || identity.subject !== expectedSubject) throw Error('Sync account mismatch');
+  return owner;
+}
+async function requireSyncAuthorization(ctx: Pick<QueryCtx | MutationCtx, 'db'>, owner: string) {
+  const eligibility = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
+  if (!eligibility?.healthSyncAuthorizedAt || eligibility.privacyVersion !== PRIVACY_VERSION) throw Error('Current account data authorization required');
+}
+/** Reversible operator containment for a single development account during data recovery. */
+function assertNotRecoveryHeld(subject: string) {
+  if (isRecoveryHeld(subject)) throw Error('Sync recovery hold');
+}
+function isRecoveryHeld(subject: string) { return !!subject && process.env.CUBYFIT_SYNC_RECOVERY_HOLD_SUBJECT === subject; }
+async function resetGeneration(ctx: Pick<QueryCtx | MutationCtx, 'db'>, owner: string) {
+  return ctx.db.query('syncResetGenerations').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+}
+async function requireCurrentGeneration(ctx: MutationCtx, owner: string, provided: string | undefined) {
+  const reset = await resetGeneration(ctx, owner);
+  if (reset && provided !== reset.generation) throw Error('Sync generation upgrade required');
+}
+/** Deployment-wide maintenance switch. It defers writes without touching queued client data. */
+function syncIsPaused() { return process.env.CUBYFIT_SYNC_PAUSE_ALL === '1'; }
 const initialState = (owner: string, now: number) => ({ owner, initialized: false, initializationCursor: null as string | null, initializingOperations: false, liveRecords: 0, liveBytes: 0, operationCount: 0, sequence: 0, rateTokens: RATE_BURST, rateUpdatedAt: now });
 
 /** Existing cloud rows are counted once in bounded batches before writes can proceed. */
@@ -162,8 +189,13 @@ export const initializeUsageBatch = internalMutation({ args: { stateId: v.id('sy
   if (!page.isDone) await ctx.scheduler.runAfter(0, internal.sync.initializeUsageBatch, { stateId });
 } });
 
-export const ensureReady = mutation({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+export const ensureReady = mutation({ args: { expectedSubject: v.string(), expectedGeneration: v.optional(v.string()) }, handler: async (ctx, { expectedSubject, expectedGeneration }) => {
   const owner = await ensureBoundOwner(ctx, expectedSubject);
+  if (isRecoveryHeld(expectedSubject)) return { ready: false as const, reason: 'recovery_hold' as const, retryAfterMs: SYNC_PAUSE_RETRY_MS };
+  const reset = await resetGeneration(ctx, owner);
+  if (reset && expectedGeneration !== reset.generation) return { ready: false as const, reason: 'reset_required' as const, retryAfterMs: SYNC_PAUSE_RETRY_MS };
+  await requireSyncAuthorization(ctx, owner);
+  if (syncIsPaused()) return { ready: false as const, retryAfterMs: SYNC_PAUSE_RETRY_MS };
   let state = await syncStateForOwner(ctx, owner);
   if (!state) {
     const [hasExistingRows, hasExistingOperations] = await Promise.all([
@@ -183,13 +215,71 @@ export const ensureReady = mutation({ args: { expectedSubject: v.string() }, han
   return { ready: true as const };
 } });
 
-type ApplyArgs = { kind: Kind; clientId: string; payload: string | null; expectedRevision: number; operationId: string; expectedSubject?: string };
-export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.union(v.string(), v.null()), expectedRevision: v.number(), operationId: v.string(), expectedSubject: v.optional(v.string()) }, handler: async (ctx, args: ApplyArgs) => {
+/** A one-time operator action, restricted to the held Development subject and an empty sync cloud. */
+export const establishDevCleanStart = internalMutation({ args: { expectedSubject: v.string(), expectedOwner: v.string() }, handler: async (ctx, { expectedSubject, expectedOwner }) => {
+  if (process.env.CUBYFIT_DEV_CLEAN_START_ALLOWED !== 'greedy-scorpion-117' || !isRecoveryHeld(expectedSubject) || expectedOwner !== `https://supreme-civet-424.clerk.accounts.dev|${expectedSubject}`) throw Error('Development clean start is not authorized');
+  const existing = await resetGeneration(ctx, expectedOwner);
+  if (existing) return { established: true as const, alreadyExisted: true as const };
+  const [records, operations, state, reservation, eligibility] = await Promise.all([
+    ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', expectedOwner)).first(),
+    ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', expectedOwner)).first(),
+    ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', expectedOwner)).first(),
+    ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', expectedOwner)).first(),
+    ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', expectedOwner)).first(),
+  ]);
+  if (records || operations || state || reservation || !eligibility) throw Error('Development clean start requires an empty sync cloud and existing eligibility');
+  await ctx.db.insert('syncResetGenerations', { owner: expectedOwner, generation: crypto.randomUUID(), createdAt: Date.now() });
+  return { established: true as const, alreadyExisted: false as const };
+} });
+
+/** The generation is account-bound and contains no record payload. */
+export const accountResetGeneration = query({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+  const owner = await ensureAuthenticatedBoundOwner(ctx, expectedSubject);
+  const reset = await resetGeneration(ctx, owner);
+  return reset?.generation ?? null;
+} });
+
+/** The profile record is authoritative; a reservation only coordinates new onboarding. */
+export const profileIdentity = query({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+  const owner = await ensureAuthenticatedBoundOwner(ctx, expectedSubject);
+  const profiles = await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile')).take(2);
+  const active = profiles.filter(row => !row.deleted);
+  if (active.length > 1) throw Error('Multiple cloud profiles require recovery');
+  const reservation = await ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+  return { profileId: active[0]?.clientId ?? null, reservedId: reservation?.clientId ?? null };
+} });
+
+/** Convex mutations are serializable: concurrent new devices receive the same ID. */
+export const reserveProfileIdentity = mutation({ args: { expectedSubject: v.string(), expectedGeneration: v.optional(v.string()) }, handler: async (ctx, { expectedSubject, expectedGeneration }) => {
+  const owner = await ensureBoundOwner(ctx, expectedSubject);
+  assertNotRecoveryHeld(expectedSubject);
+  await requireCurrentGeneration(ctx, owner, expectedGeneration);
+  await requireSyncAuthorization(ctx, owner);
+  if (syncIsPaused()) throw Error('Cloud sync is paused for maintenance');
+  const eligibility = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
+  if (!eligibility || !eligibility.acceptedAt) throw Error('Account eligibility must be completed first');
+  const profiles = await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile')).take(2);
+  const active = profiles.filter(row => !row.deleted);
+  if (active.length > 1) throw Error('Multiple cloud profiles require recovery');
+  if (active.length) return { profileId: active[0].clientId, existing: true as const };
+  const prior = await ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+  if (prior) return { profileId: prior.clientId, existing: false as const };
+  const profileId = crypto.randomUUID();
+  await ctx.db.insert('syncProfileReservations', { owner, clientId: profileId, createdAt: Date.now() });
+  return { profileId, existing: false as const };
+} });
+
+type ApplyArgs = { kind: Kind; clientId: string; payload: string | null; expectedRevision: number; operationId: string; expectedSubject?: string; expectedGeneration?: string };
+export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.union(v.string(), v.null()), expectedRevision: v.number(), operationId: v.string(), expectedSubject: v.optional(v.string()), expectedGeneration: v.optional(v.string()) }, handler: async (ctx, args: ApplyArgs) => {
   const owner = await requireOwner(ctx);
   // Old clients remain schema-compatible but cannot write under an unbound account context.
   if (!args.expectedSubject) throw Error('Sync protocol upgrade required');
   const identity = await ctx.auth.getUserIdentity();
   if (!identity || identity.subject !== args.expectedSubject) throw Error('Sync account mismatch');
+  assertNotRecoveryHeld(identity.subject);
+  await requireCurrentGeneration(ctx, owner, args.expectedGeneration);
+  await requireSyncAuthorization(ctx, owner);
+  if (syncIsPaused()) return { status: 'initializing' as const, retryAfterMs: SYNC_PAUSE_RETRY_MS };
   let state = await syncStateForOwner(ctx, owner);
   if (!state) {
     const [hasExistingRows, hasExistingOperations] = await Promise.all([
@@ -262,6 +352,8 @@ export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.u
   if (args.kind === 'profile' && !existing && args.payload !== null) {
     const profiles = await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile')).take(2);
     if (profiles.some(profile => !profile.deleted)) { await chargeOnly(); return { status: 'conflict' as const, revision: 0 }; }
+    const reservation = await ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', owner)).unique();
+    if (reservation && reservation.clientId !== args.clientId) { await chargeOnly(); return { status: 'conflict' as const, revision: 0 }; }
   }
 
   const operationCount = state.operationCount ?? 0;
@@ -325,6 +417,7 @@ export const apply = mutation({ args: { kind, clientId: v.string(), payload: v.u
 
 export const startSnapshot = query({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
   const owner = await ensureBoundOwner(ctx, expectedSubject);
+  await requireSyncAuthorization(ctx, owner);
   const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
   if (!state?.initialized) throw Error('Sync usage initialization is pending');
   return { watermark: state.sequence };
@@ -332,6 +425,7 @@ export const startSnapshot = query({ args: { expectedSubject: v.string() }, hand
 
 export const snapshotPage = query({ args: { expectedSubject: v.string(), watermark: v.number(), paginationOpts: paginationOptsValidator }, handler: async (ctx, args) => {
   const owner = await ensureBoundOwner(ctx, args.expectedSubject);
+  await requireSyncAuthorization(ctx, owner);
   const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
   if (!state?.initialized || !Number.isSafeInteger(args.watermark) || args.watermark < 0 || args.watermark > state.sequence) throw Error('Sync snapshot cursor is invalid');
   if (args.paginationOpts.numItems > PAGE_LIMIT) throw Error('Page too large');
@@ -340,6 +434,7 @@ export const snapshotPage = query({ args: { expectedSubject: v.string(), waterma
 
 export const changes = query({ args: { expectedSubject: v.string(), afterSequence: v.number(), watermark: v.number() }, handler: async (ctx, args) => {
   const owner = await ensureBoundOwner(ctx, args.expectedSubject);
+  await requireSyncAuthorization(ctx, owner);
   const state = await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).unique();
   if (!state?.initialized || !Number.isSafeInteger(args.afterSequence) || !Number.isSafeInteger(args.watermark) || args.afterSequence < 0 || args.watermark < args.afterSequence || args.watermark > state.sequence) return { invalidCursor: true as const, events: [] as { kind: string; clientId: string; payload: string | null; revision: number; deleted: boolean }[], nextSequence: 0, done: true };
   const operations = await ctx.db.query('syncOperations').withIndex('by_owner_sequence', q => q.eq('owner', owner).gt('sequence', args.afterSequence).lte('sequence', args.watermark)).order('asc').take(PAGE_LIMIT + 1);
@@ -357,6 +452,7 @@ export const changes = query({ args: { expectedSubject: v.string(), afterSequenc
 /** Kept for older read-only clients; new clients use the bound snapshot and change cursors. */
 export const page = query({ args: { paginationOpts: paginationOptsValidator }, handler: async (ctx, { paginationOpts }) => {
   const owner = await requireOwner(ctx);
+  await requireSyncAuthorization(ctx, owner);
   if (paginationOpts.numItems > 100) throw Error('Page too large');
   return ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).paginate(paginationOpts);
 } });

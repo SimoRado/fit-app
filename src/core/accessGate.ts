@@ -7,3 +7,8 @@ export function accessDestination(input: { birthDate?: string | null; hasProfile
   if (!input.legalAccepted || !input.serverAdult || !input.serverTermsAccepted) return '/legal-agreements';
   return '/(tabs)';
 }
+
+/** Local access is allowed only for an already established, adult, terms-accepted profile. */
+export function offlineAccessDestination(input: { birthDate?: string | null; hasProfile: boolean; ageRejected: boolean; legalAccepted: boolean; today: string }): AccessDestination {
+  return accessDestination({ ...input, serverRecorded: false, serverAdult: true, serverTermsAccepted: input.legalAccepted, serverRejected: false });
+}

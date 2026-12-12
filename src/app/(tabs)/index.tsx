@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { Text } from '../../ui/LocalizedText';
-import { addDays, dayKey, daysBetween, fromDay } from '../../core/date';
-import { clampHomeDay, homeDaySelectable, homeWeekBounds, homeWeekLabel, shiftHomeWeek, sundayWeekStart } from '../../core/homeWeek';
-import { useReducedMotion } from '../../ui/motion';
+import { dayKey, daysBetween } from '../../core/date';
+import { clampHomeDay, homeDaySelectable } from '../../core/homeWeek';
 import { localize } from '../../core/i18n';
 import { habitStreak, scheduled } from '../../core/logic';
-import { Habit, HabitCompletion, HabitProgress, Routine, RoutineExercise, Workout } from '../../core/types';
+import { Habit, HabitCompletion, HabitProgress, Routine, RoutineExercise, Workout, type Language } from '../../core/types';
 import { repo } from '../../data/db';
 import { useApp } from '../../state/app';
 import { useScreenRevision } from '../../state/useScreenRevision';
@@ -24,11 +23,19 @@ import { BottomSheet } from '../../ui/BottomSheet';
 import { FoodSheet } from '../../ui/NutritionSheets';
 import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
 import { CubyMark } from '../../ui/CubyMark';
-import { DayPills, HeroNumber, IconBox, SquareRings, VCard, VChip, cardShadow, useEntering, usePalette, type VoltIcon } from '../../ui/voltKit';
+import { HeroNumber, IconBox, SquareRings, VCard, VChip, cardShadow, useEntering, usePalette, type VoltIcon } from '../../ui/voltKit';
 import { LotusFlower, candyStyle } from '../../ui/LotusArt';
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonCircle, SkeletonScreen, SkeletonText } from '../../ui/Skeleton';
 import type { OpenWorkout } from '../../data/db';
 import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
+import { calendarAccess } from '../../core/calendarAccess';
+import { lastOfMonth } from '../../core/habitHistory';
+import { overallDay } from '../../core/overallProgress';
+import { overallProgressRange, type OverallRange } from '../../data/overallProgress';
+import { firstFoodDay } from '../../data/nutrition';
+import { useSubscription } from '../../state/subscriptions';
+import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMonth } from '../../ui/ProgressCalendar';
+import { dayLabel, type CalendarCell, type MiniCell } from '../../ui/HistoryCalendar';
 
 /** Background tab preloading after Home's first content (see Home). */
 const TAB_PRELOAD_ORDER = ['/(tabs)/workouts', '/(tabs)/nutrition', '/(tabs)/habits', '/(tabs)/progress'] as const;
@@ -55,7 +62,6 @@ export default function Home() {
   const [restDays, setRestDays] = useState<string[]>([]);
   const [openWorkout, setOpenWorkout] = useState<OpenWorkout | null>(null);
   const [selectedDay, setSelectedDay] = useState(dayKey());
-  const [weekStart, setWeekStart] = useState(() => sundayWeekStart(dayKey()));
   const [foodOpen, setFoodOpen] = useState(false);
   // Tagged with its day: a read for a previously selected date can never be shown under the current one.
   const [nutrition, setNutrition] = useState<{ day: string; target: NutritionTarget | null; consumed: Nutrients; entries: FoodEntry[] } | null>(null);
@@ -108,21 +114,101 @@ export default function Home() {
   }, [homeStatus]);
   const retryHome = () => { if (dataLoad.status === 'error') dataLoad.retry(); if (nutritionLoad.status === 'error') nutritionLoad.retry(); };
 
-  const today = dayKey();
+  const [today, setToday] = useState(dayKey);
+  const lastDay = useRef(today);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const checkDay = () => {
+      const current = dayKey();
+      if (current !== lastDay.current) {
+        lastDay.current = current;
+        setToday(current);
+        void repo.reconcileHabitHistory().then(() => changed()).catch(message);
+      }
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2).getTime();
+      clearTimeout(timer);
+      timer = setTimeout(checkDay, Math.max(1000, nextMidnight - now.getTime()));
+    };
+    checkDay();
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') checkDay(); });
+    return () => { clearTimeout(timer); listener.remove(); };
+  }, [changed]);
   const locale = localeFor(language);
-  const weekDays = useMemo(() => daysBetween(weekStart, addDays(weekStart, 6)), [weekStart]);
-  const weekBounds = homeWeekBounds(weekStart, today);
-  const weekLabel = homeWeekLabel(weekStart, today, locale);
-  const reducedMotion = useReducedMotion();
-  // Keep the selection inside the Home range (e.g. after midnight while the app stayed open).
+  const subscription = useSubscription();
+  const access = useMemo(() => calendarAccess(subscription.isPremium, today), [subscription.isPremium, today]);
+  const calendar = useCalendarMonth(access);
+  const [monthOpen, setMonthOpen] = useState(false);
+  const [yearOpen, setYearOpen] = useState(false);
+  const [calendarDay, setCalendarDay] = useState(today);
+  const [year, setYear] = useState(Number(today.slice(0, 4)));
+  const [firstRecord, setFirstRecord] = useState<{ owner: string; day: string } | null>(null);
+  const [monthRange, setMonthRange] = useState<{ owner: string; month: string; revision: number; data: OverallRange } | null>(null);
+  const [yearRange, setYearRange] = useState<{ owner: string; year: number; revision: number; data: OverallRange } | null>(null);
+  const account = profile?.id ?? '';
+  const profileStart = profile?.completed_at && Number.isFinite(new Date(profile.completed_at).getTime()) ? dayKey(new Date(profile.completed_at)) : today;
+  const firstDay = firstRecord?.owner === account ? firstRecord.day : profileStart;
+  useEffect(() => {
+    if ((!monthOpen && !yearOpen) || !account) return;
+    let active = true;
+    Promise.all([firstFoodDay(), repo.habitHistoryFirstDay()]).then(([food, habit]) => {
+      if (!active) return;
+      const first = [profileStart, food, habit].filter((day): day is string => !!day).sort()[0];
+      setFirstRecord({ owner: account, day: first });
+    }).catch(message);
+    return () => { active = false; };
+  }, [account, monthOpen, yearOpen, revision, profileStart]);
+  useEffect(() => {
+    if (!monthOpen || !account || !access.canBrowseMonth(calendar.month)) return;
+    let active = true;
+    setMonthRange(null);
+    const [y, m] = calendar.month.split('-').map(Number);
+    overallProgressRange(account, `${calendar.month}-01`, lastOfMonth(y, m - 1))
+      .then(data => { if (active) setMonthRange({ owner: account, month: calendar.month, revision, data }); })
+      .catch(error => { if (active) message(error); });
+    return () => { active = false; };
+  }, [monthOpen, account, calendar.month, access, revision]);
+  useEffect(() => {
+    if (!yearOpen || !access.canOpenYear || !account) return;
+    let active = true;
+    setYearRange(null);
+    overallProgressRange(account, `${year}-01-01`, `${year}-12-31`)
+      .then(data => { if (active) setYearRange({ owner: account, year, revision, data }); })
+      .catch(error => { if (active) message(error); });
+    return () => { active = false; };
+  }, [yearOpen, access.canOpenYear, account, year, revision]);
+  const monthData = access.canBrowseMonth(calendar.month) && monthRange?.owner === account && monthRange.month === calendar.month && monthRange.revision === revision ? monthRange.data : null;
+  const yearData = access.canOpenYear && yearRange?.owner === account && yearRange.year === year && yearRange.revision === revision ? yearRange.data : null;
+  const monthDay = (day: string) => monthData ? overallDay(day, today, firstDay, monthData) : null;
+  const cellFor = useMemo(() => monthData ? (day: string): CalendarCell => {
+    const value = overallDay(day, today, firstDay, monthData);
+    const date = dayLabel(day, locale);
+    return value ? { shade: value.shade, label: `${date}, ${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value.percent)}% ${localize('overall progress', language)}` }
+      : { shade: null, tone: day > today ? 'future' : 'empty', disabled: day > today, label: `${date}, ${localize(day > today ? 'upcoming' : 'no record', language)}` };
+  } : null, [monthData, today, firstDay, locale, language]);
+  const miniFor = useMemo(() => yearData ? (day: string): MiniCell => ({ shade: overallDay(day, today, firstDay, yearData)?.shade ?? null }) : null,
+    [yearData, today, firstDay]);
+  const yearSummaries = useMemo(() => {
+    const summaries = new Map<string, string>();
+    if (!yearData) return summaries;
+    for (let month = 1; month <= 12; month++) {
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      let sum = 0, count = 0;
+      for (const day of daysBetween(`${key}-01`, lastOfMonth(year, month - 1))) {
+        const value = overallDay(day, today, firstDay, yearData);
+        if (value) { sum += value.percent; count++; }
+      }
+      summaries.set(key, count ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(sum / count)}% ${localize('average', language)}` : localize('no record', language));
+    }
+    return summaries;
+  }, [yearData, year, today, firstDay, locale, language]);
+  const openMonth = () => { calendar.focus(selectedDay); setCalendarDay(selectedDay); setMonthOpen(true); };
+  const openYear = () => { setYear(Number(today.slice(0, 4))); setYearOpen(true); };
+  // Keep the dashboard selection inside its existing 30-day data window after midnight.
   useEffect(() => {
     const clamped = clampHomeDay(selectedDay, today);
-    if (clamped !== selectedDay) { setSelectedDay(clamped); setWeekStart(sundayWeekStart(clamped)); }
+    if (clamped !== selectedDay) setSelectedDay(clamped);
   }, [selectedDay, today]);
-  const changeWeek = (direction: -1 | 1) => {
-    const next = shiftHomeWeek(weekStart, selectedDay, direction, today);
-    setWeekStart(next.weekStart); setSelectedDay(next.selected);
-  };
   const firstName = profile?.name?.trim().split(/\s+/)[0] || 'friend';
   const initials = profile?.name?.trim().slice(0, 1).toLocaleUpperCase() || 'C';
 
@@ -184,28 +270,13 @@ export default function Home() {
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} accessibilityRole="header" style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 19, letterSpacing: -0.4 }}>Hi {firstName}</Text>
-        <Text numberOfLines={1} style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>Here&apos;s your day so far</Text>
+        <Text numberOfLines={1} style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>{selectedDay === today ? "Here's your day so far" : dayLabel(selectedDay, locale)}</Text>
       </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}><CalendarButtons onYear={openYear} onMonth={openMonth} yearLocked={!access.canOpenYear}/></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Profile" hitSlop={8} onPress={() => router.navigate('/profile')} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: p.light ? p.soft1 : p.c8, borderWidth: 1.5, borderColor: p.borderStrong }}>
         <Text style={{ color: p.accent, fontFamily: fonts.displayHeavy, fontSize: 15 }}>{initials}</Text>
       </Pressable>
     </View>
-
-    {/* Week navigator + week pills (Home looks back 30 days at most; no future weeks). */}
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
-      <WeekArrow direction={-1} disabled={!weekBounds.canGoBack} onPress={() => changeWeek(-1)}/>
-      <Text accessibilityRole="header" numberOfLines={1} style={{ minWidth: 112, textAlign: 'center', color: p.text, fontFamily: fonts.bold, fontSize: 13.5 }}>{weekLabel}</Text>
-      <WeekArrow direction={1} disabled={!weekBounds.canGoForward} onPress={() => changeWeek(1)}/>
-    </View>
-    <Animated.View key={weekStart} entering={reducedMotion ? undefined : FadeIn.duration(220)}>
-    <DayPills selected={selectedDay} onSelect={day => { if (homeDaySelectable(day, today)) setSelectedDay(day); }} days={weekDays.map(day => ({
-      key: day,
-      number: String(fromDay(day).getDate()),
-      label: new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(fromDay(day)),
-      disabled: !homeDaySelectable(day, today),
-      accessibilityLabel: new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }).format(fromDay(day)),
-    }))}/>
-    </Animated.View>
 
     {/* .card8.dp — daily progress */}
     {homeStatus === 'error' ? <LoadError text="Could not load today's progress." onRetry={retryHome}/> : homeStatus === 'loading' ? <HomeProgressSkeleton/> : <Animated.View entering={cardEntering}>
@@ -281,8 +352,39 @@ export default function Home() {
     </View>
 
     <View style={{ height: 8 }}/>
+    <MonthCalendarSheet visible={monthOpen} onClose={() => setMonthOpen(false)} title="Overall progress" state={calendar} access={access}
+      firstMonth={firstDay.slice(0, 7)} today={today} selected={calendarDay.startsWith(calendar.month) ? calendarDay : null} locale={locale}
+      cellFor={cellFor} onSelect={day => { setCalendarDay(day); if (homeDaySelectable(day, today)) setSelectedDay(day); }} checking={!subscription.ready && !subscription.error} onUpgrade={() => router.push('/paywall')}
+      details={() => calendarDay.startsWith(calendar.month) && monthData && <OverallDayCard day={calendarDay} today={today} locale={locale} value={monthDay(calendarDay)} language={language}/>}/>
+    <YearCalendarSheet visible={yearOpen} onClose={() => setYearOpen(false)} access={access} year={year} onYear={setYear} firstYear={Number(firstDay.slice(0, 4))}
+      today={today} locale={locale} miniFor={miniFor} summaryFor={month => yearSummaries.get(month) ?? 'no record'}
+      onMonth={month => { calendar.go(month); setCalendarDay(`${month}-01`); setMonthOpen(true); }} checking={!subscription.ready && !subscription.error} onUpgrade={() => router.push('/paywall')}/>
     <BottomSheet visible={foodOpen} title="Add food" onClose={() => setFoodOpen(false)}>{close => <FoodSheet key={`${nextMeal}:${selectedDay}`} entry={null} meal={nextMeal} day={selectedDay} close={close} onSaved={() => changed()}/>}</BottomSheet>
   </Page>;
+}
+
+function OverallDayCard({ day, today, locale, value, language }: { day: string; today: string; locale: string; value: ReturnType<typeof overallDay>; language: Language }) {
+  const p = usePalette();
+  const date = dayLabel(day, locale);
+  const title = day === today ? `${localize('Today', language)} · ${date}` : date;
+  const number = (score: number | null) => score === null ? '—' : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(score)}%`;
+  return <View style={{ gap: 10, padding: 14, borderRadius: 24, backgroundColor: p.light ? p.c8 : p.card2, borderWidth: 1, borderColor: p.c8Line }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: p.light ? p.soft1 : p.card }}>
+        <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 15 }}>{number(value?.percent ?? null)}</Text>
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={2} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 15.5 }}>{title}</Text>
+        {!value && <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>{day > today ? 'Upcoming' : 'No record'}</Text>}
+      </View>
+    </View>
+    {value && <View style={{ gap: 5 }}>
+      {([['Nutrition', value.nutrition], ['Habits', value.habits], ['Training', value.training]] as const).map(([label, score]) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+        <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12.5 }}>{localize(label, language)}</Text>
+        <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 12.5 }}>{score === null ? `${number(0)} · ${localize(label === 'Nutrition' ? 'No target' : 'None due', language)}` : number(score)}</Text>
+      </View>)}
+    </View>}
+  </View>;
 }
 
 /** Daily progress card placeholder: same card, ring square, big number and three legend rows. */
@@ -362,15 +464,4 @@ function UpNextRow({ icon, caption, title, detail, onOpen, action, done = false,
 function MoreLink({ icon, label, onPress }: { icon: VoltIcon; label: string; onPress: () => void }) {
   const p = usePalette();
   return <MotionPressable pressScale={0.95} accessibilityRole="button" onPress={onPress} style={{ flex: 1, minWidth: 0, minHeight: 49, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: p.c8, borderWidth: 1, borderColor: p.light ? 'transparent' : p.c8Line, borderRadius: 16, paddingHorizontal: 7, ...cardShadow(p) }}><Ionicons name={icon} size={15} color={p.accent}/><Text numberOfLines={1} style={{ color: p.text, fontFamily: fonts.bold, fontSize: 11.5 }}>{label}</Text></MotionPressable>;
-}
-
-/** Small round chevron used by the Home week navigator. */
-function WeekArrow({ direction, disabled, onPress }: { direction: -1 | 1; disabled: boolean; onPress: () => void }) {
-  const p = usePalette();
-  const { language } = useApp();
-  const icon = (direction < 0) !== (language === 'ar') ? 'chevron-back' : 'chevron-forward';
-  return <MotionPressable pressScale={0.9} accessibilityRole="button" accessibilityLabel={localize(direction < 0 ? 'Previous week' : 'Next week', language)} accessibilityState={{ disabled }} disabled={disabled} hitSlop={8} onPress={onPress}
-    style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: p.c8, opacity: disabled ? 0.35 : 1, ...(p.light ? { boxShadow: '0px 2px 8px rgba(11,20,70,0.10)' } : { borderWidth: 1, borderColor: p.borderStrong }) }}>
-    <Ionicons name={icon} size={16} color={p.text}/>
-  </MotionPressable>;
 }

@@ -11,15 +11,12 @@
 import type * as accountDeletion from "../accountDeletion.js";
 import type * as accountDeletionActions from "../accountDeletionActions.js";
 import type * as eligibility from "../eligibility.js";
-import type * as habits from "../habits.js";
 import type * as health from "../health.js";
 import type * as identity from "../identity.js";
-import type * as profile from "../profile.js";
-import type * as records from "../records.js";
 import type * as security from "../security.js";
 import type * as sync from "../sync.js";
 import type * as syncContract from "../syncContract.js";
-import type * as weights from "../weights.js";
+import type * as syncDiagnostics from "../syncDiagnostics.js";
 
 import type {
   ApiFromModules,
@@ -31,15 +28,12 @@ declare const fullApi: ApiFromModules<{
   accountDeletion: typeof accountDeletion;
   accountDeletionActions: typeof accountDeletionActions;
   eligibility: typeof eligibility;
-  habits: typeof habits;
   health: typeof health;
   identity: typeof identity;
-  profile: typeof profile;
-  records: typeof records;
   security: typeof security;
   sync: typeof sync;
   syncContract: typeof syncContract;
-  weights: typeof weights;
+  syncDiagnostics: typeof syncDiagnostics;
 }>;
 
 /**

@@ -551,8 +551,8 @@ export const repo = {
     localDataEpoch++;
     await d.withExclusiveTransactionAsync(async tx => {
       assertAccount();
-      // Suppress every sync trigger, including the final custom-exercise delete. Keep backup
-      // paused after reset; a later explicit opt-in may restore the existing cloud copy.
+      // Suppress every sync trigger, including the final custom-exercise delete. Account
+      // bootstrap will establish a fresh cloud baseline after the local reset completes.
       await tx.runAsync("UPDATE sync_control SET choice='local' WHERE id=1");
       for (const t of accountDataTables) await tx.runAsync(`DELETE FROM ${t}`);
       await tx.runAsync('DELETE FROM exercises WHERE custom=1');
@@ -560,3 +560,20 @@ export const repo = {
     });
   },
 };
+
+/** One-time, server-directed Development clean start; never used for an ordinary account. */
+export async function adoptAccountSyncGeneration(expectedAccount: string, generation: string) {
+  if (getLocalAccount() !== expectedAccount || !/^[0-9a-f-]{36}$/.test(generation)) throw Error('Account clean start identity mismatch');
+  const d = await db();
+  const existing = await d.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='sync_generation'");
+  if (existing?.value === generation) return false;
+  await repo.clear(expectedAccount);
+  if (getLocalAccount() !== expectedAccount) throw Error('Account changed during clean start');
+  await d.runAsync("INSERT INTO sync_meta(key,value) VALUES ('sync_generation',?)", generation);
+  return true;
+}
+
+export async function localSyncGeneration() {
+  const row = await (await db()).getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='sync_generation'");
+  return row?.value;
+}

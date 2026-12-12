@@ -36,6 +36,17 @@ export function LegalAgreementChoice({ checked, onChange }: { checked: boolean; 
   </View>;
 }
 
+/** Separate, explicit authorization for account fitness and body data synchronization. */
+export function HealthDataSyncChoice({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel="I explicitly authorize Cubyfit to synchronize my fitness and body data with my account" hitSlop={4} onPress={() => onChange(!checked)}
+    style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 52, paddingVertical: 4 }}>
+    <View style={{ width: 26, height: 26, marginTop: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: checked ? colors.accent : 'transparent', borderWidth: checked ? 0 : 2, borderColor: colors.borderStrong }}>
+      {checked && <CheckIn><Ionicons name="checkmark" size={18} color={colors.accentText}/></CheckIn>}
+    </View>
+    <Text style={{ color: colors.text, fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, flex: 1 }}>I explicitly authorize Cubyfit to store and automatically synchronize my fitness, workout, nutrition and body data with my account across devices.</Text>
+  </Pressable>;
+}
+
 /**
  * Compact sign-up acknowledgment. The links open the documents without needing the box checked;
  * the box itself only unlocks account creation. Formal acceptance (versions, timestamp) is still
@@ -48,7 +59,7 @@ export function SignupLegalChoice({ checked, onChange }: { checked: boolean; onC
       {checked && <CheckIn><Ionicons name="checkmark" size={16} color={colors.candyInk}/></CheckIn>}
     </View>
     <Text style={{ flex: 1, color: colors.muted, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>
-      I agree to the <Text accessibilityRole="link" onPress={() => openLegal(TERMS_URL)} style={inline}>Terms of Use</Text> and acknowledge the <Text accessibilityRole="link" onPress={() => openLegal(PRIVACY_URL)} style={inline}>Privacy Policy</Text>.
+      I agree to the <Text accessibilityRole="link" onPress={() => openLegal(TERMS_URL)} style={inline}>Terms of Use</Text> and acknowledge the <Text accessibilityRole="link" onPress={() => openLegal(PRIVACY_URL)} style={inline}>Privacy Policy</Text>. Account fitness data is saved locally and synchronized when connected after separate authorization.
     </Text>
   </Pressable>;
 }

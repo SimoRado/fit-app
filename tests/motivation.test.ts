@@ -15,10 +15,10 @@ import { motivationStore } from '../src/data/motivationStore';
 
 const library = catalogIds();
 
-function open(owner = 'p', backup = false) {
+function open(owner = 'p', syncActive = false) {
   const db = new DatabaseSync(':memory:');
   for (const migration of migrations) db.exec(migration);
-  if (backup) db.exec("UPDATE sync_control SET choice='enabled' WHERE id=1");
+  if (syncActive) db.exec("UPDATE sync_control SET choice='enabled' WHERE id=1");
   db.prepare('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(owner, 'Alex', '1990-01-01', 175, 80, 75, 'Beginner', 'Health', '', 'en', '2026-11-01T08:00:00.000Z');
   const q: Queryable = {
     getAllAsync: async <T,>(sql: string, ...params: (string | number | null)[]) => db.prepare(sql).all(...params) as T[],
@@ -108,7 +108,7 @@ describe('daily deck selection', () => {
   });
 });
 
-describe('paused backup favorite deletions', () => {
+describe('legacy local-only favorite deletions', () => {
   it('captures an explicit unsave only when the favorite had a synchronized revision', async () => {
     const { db, q } = open();
     db.exec("UPDATE sync_control SET choice='local' WHERE id=1");
@@ -238,13 +238,13 @@ describe('motivation persistence (SQLite)', () => {
     const deckB = await loadDailyDeck(b.q, 'b', '2026-11-17', library);
     expect(deckA.ids).not.toEqual(deckB.ids);
   });
-  it('queues nothing for the cloud without backup consent', async () => {
+  it('queues nothing while the account sync worker is inactive', async () => {
     const { db, q } = open();
     await loadDailyDeck(q, 'p', '2026-11-17', library);
     await setFavorite(q, 'p', 'm02', true);
     expect(db.prepare('SELECT COUNT(*) AS n FROM sync_outbox').get()).toEqual({ n: 0 });
   });
-  it('queues both records for cloud backup through the existing sync kinds', async () => {
+  it('queues both records for account synchronization through the existing sync kinds', async () => {
     const { db, q } = open('p', true);
     await loadDailyDeck(q, 'p', '2026-11-17', library);
     await setFavorite(q, 'p', 'm02', true);

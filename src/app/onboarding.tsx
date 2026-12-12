@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { useMutation } from 'convex/react';
-import { useUser } from '@clerk/expo';
+import { useAuth, useUser } from '@clerk/expo';
 import { api } from '../../convex/_generated/api';
-import { dayKey, uid } from '../core/date';
+import { dayKey } from '../core/date';
 import { ageOnDay } from '../../shared/ageEligibility';
 import { PRIVACY_VERSION, TERMS_VERSION } from '../../shared/legalVersions';
 import { validateProfileValues } from '../core/validation';
 import { Language, Profile } from '../core/types';
-import { repo } from '../data/db';
+import { getLocalAccount, localSyncGeneration, repo } from '../data/db';
 import { STYLE_MODE_KEY, useApp, usePersonalization } from '../state/app';
 import { prefKeys, type Sex } from '../core/nutritionTargets';
 import { startingPointComplete, startingPointIssue } from '../core/onboardingProfile';
@@ -25,12 +25,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { MotionPressable, TapPressable as Pressable } from '../ui/MotionPressable';
 import { colors, fonts } from '../ui/theme';
 import { BirthDateField } from '../ui/BirthDateField';
-import { LegalAgreementChoice } from '../ui/LegalAgreements';
+import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
 
 export default function Onboarding() {
+  const { userId } = useAuth();
   const { refresh, profile: existingProfile, language: appLanguage, setLanguage: applyLanguage } = useApp();
   const { user } = useUser();
   const acceptEligibility = useMutation(api.eligibility.accept);
+  const reserveProfileIdentity = useMutation(api.sync.reserveProfileIdentity);
+  const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false);
   const [name, setName] = useState(''), [birth, setBirth] = useState(''), [height, setHeight] = useState(''), [weight, setWeight] = useState(''), [target, setTarget] = useState('');
   const [experience, setExperience] = useState('Beginner'), [goal, setGoal] = useState('Improve general fitness'), [growth, setGrowth] = useState<string[]>(['Build discipline']), [language, setLanguage] = useState<Language>(appLanguage);
   const [step, setStep] = useState(0), [busy, setBusy] = useState(false);
@@ -64,12 +67,16 @@ export default function Onboarding() {
     if (busy) return;
     setBusy(true);
     try {
-      if (!canBeginProfile(legalAccepted, false)) throw Error('Agree to the Terms of Use before continuing.');
+      if (!canBeginProfile(legalAccepted, false) || !healthSyncAuthorized) throw Error('Accept the Terms and authorize account data synchronization before continuing.');
       if (await repo.profile()) { await refresh(); router.replace('/(tabs)'); return; }
       const valid = values();
       if (!growth.length) throw Error('Select at least one personal growth goal.');
-      await acceptEligibility({ birthDate: valid.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true });
-      const profile: Profile = { id: uid(), ...valid, experience, fitness_goal: goal, growth_goals: growth.join(','), language, completed_at: new Date().toISOString() };
+      await acceptEligibility({ birthDate: valid.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized });
+      if (!userId || getLocalAccount() !== userId) throw Error('Account changed during onboarding');
+      const identity = await reserveProfileIdentity({ expectedSubject: userId, expectedGeneration: await localSyncGeneration() });
+      if (getLocalAccount() !== userId) throw Error('Account changed during onboarding');
+      if (identity.existing) throw Error('This account already has a fitness profile. Cubyfit is restoring it automatically.');
+      const profile: Profile = { id: identity.profileId, ...valid, experience, fitness_goal: goal, growth_goals: growth.join(','), language, completed_at: new Date().toISOString() };
       if (!sex || !valid.target_weight) throw Error(startingPointIssue({ sex, height, weight, target }) ?? 'Enter your target weight.');
       await repo.createProfile(profile); await repo.setPreference('terms_accepted_version', TERMS_VERSION);
       await repo.setPreference(prefKeys.sex, sex);
@@ -82,7 +89,7 @@ export default function Onboarding() {
   const startingBlocked = step === 1 && !startingPointComplete({ sex, height, weight, target });
   const titles = ["Let's get to know you", 'Your starting point', 'Your goals', 'Review your details'];
   const details = ['Progress over perfection. Become better, one day at a time.', 'Tell us where you are starting from.', 'What would you like to focus on?', 'Check everything looks right, then let’s begin.'];
-  const ready = canBeginProfile(legalAccepted, busy);
+  const ready = canBeginProfile(legalAccepted, busy) && healthSyncAuthorized;
   const footer = <>
     {step > 0 && <View style={{ flex: 1 }}><Button title="Back" kind="ghost" onPress={() => setStep(value => value - 1)}/></View>}
     <View style={{ flex: 2 }}><Button title={step === 3 ? busy ? 'Saving…' : "Let's Begin" : 'Continue  →'} onPress={step === 3 ? save : next} disabled={step === 3 ? !ready : busy || ageBlocked || startingBlocked}/></View>
@@ -111,10 +118,6 @@ export default function Onboarding() {
         {birthStatus === 'underage' && <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="alert-circle" size={16} color={colors.danger}/><Text style={{ flex: 1, color: colors.danger, fontFamily: fonts.semibold, fontSize: 13 }}>You must be at least 18 years old to continue.</Text></View>}
         {birthStatus !== 'underage' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="information-circle-outline" size={15} color={colors.muted}/><Text style={{ flex: 1, color: colors.muted, fontSize: 12.5 }}>You must be 18 or older to use Cubyfit.</Text></View>}
       </Card>
-      {/* Only pre-profile entry to cloud restore and guest-history import (both need no profile yet). */}
-      <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/cloud-sync')} style={{ alignSelf: 'center', paddingVertical: 6 }}>
-        <Text style={{ color: colors.muted, fontSize: 13 }}>Used Cubyfit before? <Text style={{ color: colors.accent, fontFamily: fonts.bold }}>Restore your data</Text></Text>
-      </Pressable>
     </>}
     {step === 1 && <Card>
       <Choices label="Language" options={['en', 'fr', 'ar'] as const} value={language} onChange={nextLanguage => { setLanguage(nextLanguage); applyLanguage(nextLanguage); }}/>
@@ -149,7 +152,7 @@ export default function Onboarding() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>{eyebrow('Goals')}{edit(reviewEditStep.goals)}</View>
         {summaryRow('Experience', experience)}{summaryRow('Fitness goal', goal)}{summaryRow('Personal growth goals', growth.map(item => localize(item, appLanguage)).join(', '))}
       </Card>
-      <Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/></Card>
+      <Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/><HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/></Card>
       <Text style={{ textAlign: 'center', color: colors.muted, fontSize: 12 }}>You can edit all of this later in Profile.</Text>
     </>}
   </Page>;

@@ -42,11 +42,11 @@ describe('account deletion authorization and cleanup', () => {
     });
     const owner = owners.alice;
     await t.run(async ctx => {
-      await ctx.db.insert('weights', { ...entry, owner: owners.alice, updatedAt: Date.now() });
-      await ctx.db.insert('weights', { ...entry, owner: owners.bob, updatedAt: Date.now() });
       await ctx.db.insert('syncRecords', { owner, kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), revision: 1, deleted: false, updatedAt: Date.now() });
+      await ctx.db.insert('syncRecords', { owner: owners.bob, kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), revision: 1, deleted: false, updatedAt: Date.now() });
       await ctx.db.insert('syncOperations', { owner, operationId: 'f'.repeat(32), kind: 'weights', clientId: entry.clientId, revision: 1 });
       await ctx.db.insert('syncState', { owner, initialized: true, liveRecords: 1, liveBytes: JSON.stringify(entry).length, sequence: 0, rateTokens: 10, rateUpdatedAt: Date.now() });
+      await ctx.db.insert('syncResetGenerations', { owner, generation: '11111111-1111-4111-8111-111111111111', createdAt: Date.now() });
       await ctx.db.insert('securityRateLimits', { owner, bucket: 'account_deletion', tokens: 4, updatedAt: Date.now() });
       await ctx.db.insert('appleDeletionChallenges', { owner, clerkUserId: 'user_A', receipt, appleSubject: 'apple-subject', nonceHash: 'a'.repeat(43), expiresAt: Date.now() + 10_000, createdAt: Date.now() });
     });
@@ -54,12 +54,11 @@ describe('account deletion authorization and cleanup', () => {
     const repeated = await t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_A', receipt: 'b'.repeat(72), appleRevocation: 'not_applicable' });
     expect(repeated).toEqual(started);
     await expect(t.mutation(internal.accountDeletion.begin, { owner, clerkUserId: 'user_B', receipt, appleRevocation: 'not_applicable' })).rejects.toThrow('Deletion target mismatch');
-    await expect(alice.query(api.weights.history, {})).rejects.toThrow('Account deletion in progress');
+    await expect(alice.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).rejects.toThrow('Account deletion in progress');
     await expect(alice.query(api.eligibility.current, {})).rejects.toThrow('Account deletion in progress');
     expect(await alice.query(api.accountDeletion.current, {})).toEqual(started);
-    await expect(alice.mutation(api.weights.save, { ...entry, kg: 90 })).rejects.toThrow('Account deletion in progress');
     await expect(alice.mutation(api.sync.apply, { kind: 'weights', clientId: entry.clientId, payload: JSON.stringify(entry), expectedRevision: 1, operationId: 'e'.repeat(32), expectedSubject: 'user_A' })).rejects.toThrow('Account deletion in progress');
-    expect(await bob.query(api.weights.history, {})).toHaveLength(1);
+    expect((await bob.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).page).toHaveLength(1);
     const jobId = await t.run(async ctx => (await ctx.db.query('deletionJobs').withIndex('by_owner', q => q.eq('owner', owner)).first())!._id);
     let job = await t.run(async ctx => (await ctx.db.get(jobId))!);
     while (job.stage === 'cloud_pending') {
@@ -68,14 +67,14 @@ describe('account deletion authorization and cleanup', () => {
       await t.mutation(internal.accountDeletion.cleanBatch, { jobId, generation, leaseToken });
       job = await t.run(async ctx => (await ctx.db.get(jobId))!);
     }
-    expect(await t.run(async ctx => ctx.db.query('weights').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
+    expect(await t.run(async ctx => ctx.db.query('syncResetGenerations').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('securityRateLimits').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
     expect(await t.run(async ctx => ctx.db.query('appleDeletionChallenges').withIndex('by_owner', q => q.eq('owner', owner)).collect())).toEqual([]);
-    expect(await bob.query(api.weights.history, {})).toHaveLength(1);
+    expect((await bob.query(api.sync.page, { paginationOpts: { numItems: 50, cursor: null } })).page).toHaveLength(1);
     expect((await alice.query(api.accountDeletion.status, { receipt }))?.stage).toBe('revenuecat_pending');
     expect(await alice.query(api.accountDeletion.status, { receipt: 'x'.repeat(72) })).toBeNull();
     expect(await bob.query(api.accountDeletion.status, { receipt })).toBeNull();

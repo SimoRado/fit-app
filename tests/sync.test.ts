@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 import { accountDataTables, migrations } from '../src/data/schema';
 import { orderOutbox, upsertOrder, type OutboxRow, type SyncKind } from '../src/data/syncOrder';
@@ -12,7 +12,7 @@ import { cloudUpsertSql } from '../src/data/syncSql';
 import { materializePausedDeletionIntents, withUserRequestedDeletion } from '../src/data/syncDeletionIntent';
 import schema from '../convex/schema';
 import { syncRecordFields } from '../convex/syncContract';
-import { api } from '../convex/_generated/api';
+import { api, internal } from '../convex/_generated/api';
 import { adultAgreement } from './eligibilityFixture';
 
 const modules = import.meta.glob('../convex/**/*.{ts,js}');
@@ -73,7 +73,7 @@ describe('durable SQLite queue', () => {
     db.close();
   });
 
-  it('captures only explicit paused-backup deletes and materializes stable tombstones on resume', async () => {
+  it('captures explicit deletes from legacy local-only mode and preserves stable tombstones', async () => {
     const db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys=OFF');
     for (const migration of migrations) db.exec(migration);
@@ -226,6 +226,133 @@ describe('durable SQLite queue', () => {
 });
 
 describe('authenticated cloud sync', () => {
+  it('requires explicit health-data authorization before any sync state or upload', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_without_consent', issuer: 'https://clerk.example' });
+    await t.run(async ctx => { await ctx.db.insert('eligibility', { owner: 'https://clerk.example|user_without_consent', birthDate: '1995-01-01', timeZone: 'UTC', termsVersion: adultAgreement().termsVersion, privacyVersion: adultAgreement().privacyVersion, acceptedAt: Date.now() }); });
+    await expect(user.mutation(api.sync.ensureReady, { expectedSubject: 'user_without_consent' })).rejects.toThrow('authorization required');
+    await expect(user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(902), expectedSubject: 'user_without_consent' })).rejects.toThrow('authorization required');
+    expect(await user.query(api.sync.profileIdentity, { expectedSubject: 'user_without_consent' })).toEqual({ profileId: null, reservedId: null });
+    await user.mutation(api.eligibility.authorizeHealthSync, { authorized: true, agreed: true, termsVersion: adultAgreement().termsVersion, privacyVersion: adultAgreement().privacyVersion });
+    expect(await user.mutation(api.sync.ensureReady, { expectedSubject: 'user_without_consent' })).toMatchObject({ ready: true });
+  });
+  it('reserves one canonical profile ID across concurrent onboarding requests', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_new', issuer: 'https://clerk.example' });
+    expect(await user.query(api.sync.profileIdentity, { expectedSubject: 'user_new' })).toEqual({ profileId: null, reservedId: null });
+    await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    const [first, second] = await Promise.all([
+      user.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_new' }),
+      user.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_new' }),
+    ]);
+    expect(first.profileId).toBe(second.profileId);
+    expect(await user.query(api.sync.profileIdentity, { expectedSubject: 'user_new' })).toEqual({ profileId: null, reservedId: first.profileId });
+    const wrong = { ...profile, id: 'other-profile' };
+    expect(await user.mutation(api.sync.apply, { kind: 'profile', clientId: wrong.id, payload: JSON.stringify(wrong), expectedRevision: 0, operationId: op(903), expectedSubject: 'user_new' })).toMatchObject({ status: 'conflict' });
+    const right = { ...profile, id: first.profileId };
+    expect(await user.mutation(api.sync.apply, { kind: 'profile', clientId: right.id, payload: JSON.stringify(right), expectedRevision: 0, operationId: op(904), expectedSubject: 'user_new' })).toMatchObject({ status: 'applied' });
+    expect(await user.query(api.sync.profileIdentity, { expectedSubject: 'user_new' })).toEqual({ profileId: first.profileId, reservedId: first.profileId });
+  });
+  it('holds only the named account before readiness or writes', async () => {
+    const t = convexTest(schema, modules);
+    const held = t.withIdentity({ subject: 'user_held', issuer: 'https://clerk.example' });
+    const other = t.withIdentity({ subject: 'user_other', issuer: 'https://clerk.example' });
+    await held.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    await other.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    vi.stubEnv('CUBYFIT_SYNC_RECOVERY_HOLD_SUBJECT', 'user_held');
+    try {
+      expect(await held.mutation(api.sync.ensureReady, { expectedSubject: 'user_held' })).toEqual({ ready: false, reason: 'recovery_hold', retryAfterMs: 60_000 });
+      await expect(held.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_held' })).rejects.toThrow('Sync recovery hold');
+      await expect(held.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(901), expectedSubject: 'user_held' })).rejects.toThrow('Sync recovery hold');
+      expect((await held.query(api.sync.page, { paginationOpts: { numItems: 10, cursor: null } })).page).toHaveLength(0);
+      expect(await other.mutation(api.sync.ensureReady, { expectedSubject: 'user_other' })).toMatchObject({ ready: true });
+      await t.run(async ctx => {
+        const owner = 'https://clerk.example|user_held';
+        expect(await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+      });
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('establishes a one-account clean generation and rejects an unavailable old device', async () => {
+    const t = convexTest(schema, modules);
+    const issuer = 'https://supreme-civet-424.clerk.accounts.dev';
+    const subject = 'user_devCleanStart';
+    const owner = `${issuer}|${subject}`;
+    const held = t.withIdentity({ subject, issuer });
+    const other = t.withIdentity({ subject: 'user_other', issuer });
+    await held.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    await other.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    vi.stubEnv('CUBYFIT_SYNC_RECOVERY_HOLD_SUBJECT', subject);
+    vi.stubEnv('CUBYFIT_DEV_CLEAN_START_ALLOWED', 'greedy-scorpion-117');
+    try {
+      await expect(t.mutation(internal.sync.establishDevCleanStart, { expectedSubject: 'user_other', expectedOwner: owner })).rejects.toThrow('not authorized');
+      expect(await t.mutation(internal.sync.establishDevCleanStart, { expectedSubject: subject, expectedOwner: owner })).toEqual({ established: true, alreadyExisted: false });
+      const generation = await held.query(api.sync.accountResetGeneration, { expectedSubject: subject });
+      expect(generation).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await t.mutation(internal.sync.establishDevCleanStart, { expectedSubject: subject, expectedOwner: owner })).toEqual({ established: true, alreadyExisted: true });
+      vi.stubEnv('CUBYFIT_SYNC_RECOVERY_HOLD_SUBJECT', '');
+      expect(await held.mutation(api.sync.ensureReady, { expectedSubject: subject })).toMatchObject({ ready: false, reason: 'reset_required' });
+      await expect(held.mutation(api.sync.reserveProfileIdentity, { expectedSubject: subject })).rejects.toThrow('Sync generation upgrade required');
+      await expect(held.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(990), expectedSubject: subject })).rejects.toThrow('Sync generation upgrade required');
+      await t.run(async ctx => {
+        expect(await ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+      });
+      expect(await held.mutation(api.sync.ensureReady, { expectedSubject: subject, expectedGeneration: generation! })).toMatchObject({ ready: true });
+      const reserved = await held.mutation(api.sync.reserveProfileIdentity, { expectedSubject: subject, expectedGeneration: generation! });
+      const canonical = { ...profile, id: reserved.profileId };
+      expect(await held.mutation(api.sync.apply, { kind: 'profile', clientId: canonical.id, payload: JSON.stringify(canonical), expectedRevision: 0, operationId: op(991), expectedSubject: subject, expectedGeneration: generation! })).toMatchObject({ status: 'applied' });
+      await t.run(async ctx => {
+        expect(await ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).collect()).toHaveLength(1);
+        expect(await ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).collect()).toHaveLength(1);
+      });
+      expect(await other.mutation(api.sync.ensureReady, { expectedSubject: 'user_other' })).toMatchObject({ ready: true });
+      expect(await other.query(api.sync.accountResetGeneration, { expectedSubject: 'user_other' })).toBeNull();
+      await expect(held.mutation(api.sync.apply, { kind: 'profile', clientId: canonical.id, payload: JSON.stringify(canonical), expectedRevision: 0, operationId: op(992), expectedSubject: subject })).rejects.toThrow('Sync generation upgrade required');
+      await t.run(async ctx => {
+        expect(await ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).collect()).toHaveLength(1);
+        expect(await ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).collect()).toHaveLength(1);
+      });
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('pauses the whole sync service without creating server state or receipts', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_maintenance', issuer: 'https://clerk.example' });
+    await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    vi.stubEnv('CUBYFIT_SYNC_PAUSE_ALL', '1');
+    try {
+      expect(await user.mutation(api.sync.ensureReady, { expectedSubject: 'user_maintenance' })).toEqual({ ready: false, retryAfterMs: 60_000 });
+      await expect(user.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_maintenance' })).rejects.toThrow('paused for maintenance');
+      expect(await user.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(905), expectedSubject: 'user_maintenance' })).toEqual({ status: 'initializing', retryAfterMs: 60_000 });
+      expect(await user.query(api.sync.profileIdentity, { expectedSubject: 'user_maintenance' })).toEqual({ profileId: null, reservedId: null });
+      await t.run(async ctx => {
+        const owner = 'https://clerk.example|user_maintenance';
+        expect(await ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncOperations').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncState').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+        expect(await ctx.db.query('syncProfileReservations').withIndex('by_owner', q => q.eq('owner', owner)).take(1)).toHaveLength(0);
+      });
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('rejects legacy write clients and prevents stale profile overwrite or tombstone resurrection', async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity({ subject: 'user_legacy_client', issuer: 'https://clerk.example' });
+    await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));
+    const legacyArgs = { kind: 'profile' as const, clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(906) };
+    await expect(user.mutation(api.sync.apply, legacyArgs)).rejects.toThrow('protocol upgrade required');
+    await user.mutation(api.eligibility.authorizeHealthSync, { authorized: true, agreed: true, termsVersion: adultAgreement().termsVersion, privacyVersion: adultAgreement().privacyVersion });
+    const reservation = await user.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_legacy_client' });
+    const canonical = { ...profile, id: reservation.profileId };
+    expect(await user.mutation(api.sync.apply, { ...legacyArgs, clientId: canonical.id, payload: JSON.stringify(canonical), expectedSubject: 'user_legacy_client' })).toMatchObject({ status: 'applied', revision: 1 });
+    expect(await user.mutation(api.sync.apply, { ...legacyArgs, clientId: canonical.id, payload: JSON.stringify({ ...canonical, name: 'stale client' }), operationId: op(909), expectedSubject: 'user_legacy_client' })).toMatchObject({ status: 'conflict', revision: 1 });
+    expect(await user.mutation(api.sync.apply, { ...legacyArgs, clientId: canonical.id, payload: null, expectedRevision: 1, operationId: op(907), expectedSubject: 'user_legacy_client' })).toMatchObject({ status: 'applied', revision: 2 });
+    expect(await user.mutation(api.sync.apply, { ...legacyArgs, clientId: canonical.id, payload: JSON.stringify(canonical), expectedRevision: 1, operationId: op(908), expectedSubject: 'user_legacy_client' })).toMatchObject({ status: 'conflict', revision: 2 });
+    await t.run(async ctx => {
+      const owner = 'https://clerk.example|user_legacy_client';
+      expect(await ctx.db.query('syncRecords').withIndex('by_owner_kind_id', q => q.eq('owner', owner).eq('kind', 'profile').eq('clientId', canonical.id)).unique()).toMatchObject({ deleted: true, revision: 2 });
+    });
+  });
   it('accepts and deletes representative records for every synchronized entity', async () => {
     const local = new DatabaseSync(':memory:');
     local.exec('PRAGMA foreign_keys=ON');
@@ -321,7 +448,7 @@ describe('authenticated cloud sync', () => {
     expect((await user.mutation(api.sync.apply, { ...args, expectedRevision: 1, operationId: op(6), expectedSubject: 'user_A' })).status).toBe('conflict');
   });
 
-  it('preserves a newer remote revision when a paused-backup deletion resumes', async () => {
+  it('preserves a newer remote revision when a legacy local-only deletion resumes', async () => {
     const t = convexTest(schema, modules);
     const user = t.withIdentity({ subject: 'user_A', issuer: 'https://clerk.example' });
     await user.mutation(api.eligibility.accept, adultAgreement(profile.birth_date));

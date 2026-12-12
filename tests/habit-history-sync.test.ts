@@ -4,7 +4,7 @@ import { convexTest } from 'convex-test';
 import schema from '../convex/schema';
 import { api } from '../convex/_generated/api';
 import { historySnapshotWins } from '../convex/syncContract';
-import { HABIT_HISTORY_CLOUD_BACKUP, heldSyncKinds, syncTables } from '../src/data/syncSchema';
+import { HABIT_HISTORY_SYNC_SUPPORTED, heldSyncKinds, syncTables } from '../src/data/syncSchema';
 import { upsertOrder } from '../src/data/syncOrder';
 import { adultAgreement } from './eligibilityFixture';
 
@@ -60,6 +60,6 @@ describe('habit_days cloud contract (source; deploy pending approval)', () => {
   it('is registered locally, ordered after its parent and held back until the backend is deployed', () => {
     expect(syncTables.some(table => table.name === 'habit_days')).toBe(true);
     expect(upsertOrder.indexOf('habit_days')).toBeGreaterThan(upsertOrder.indexOf('profile'));
-    expect(heldSyncKinds.has('habit_days')).toBe(!HABIT_HISTORY_CLOUD_BACKUP);
+    expect(heldSyncKinds.has('habit_days')).toBe(!HABIT_HISTORY_SYNC_SUPPORTED);
   });
 });

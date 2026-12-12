@@ -6,7 +6,7 @@ import { deckPreferenceKey, parseDeck, resolveDeck, serializeDeck, type DeckStat
  * Convex record kind:
  *  - today's deck → `preferences` row `motivation.daily-deck.v1` (JSON, ~300 bytes);
  *  - favorites    → `favorites(card_id, owner_id)`.
- * Both are covered by the existing sync triggers, so they back up through Convex when cloud backup
+ * Both are covered by the existing sync triggers, so they synchronize through Convex when account data sync
  * is enabled and restore with the account. Each account has its own database file.
  */
 
