@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated from 'react-native-reanimated';
 import { Text } from '../../ui/LocalizedText';
@@ -28,6 +28,7 @@ import { LotusFlower, candyStyle } from '../../ui/LotusArt';
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonCircle, SkeletonScreen, SkeletonText } from '../../ui/Skeleton';
 import type { OpenWorkout } from '../../data/db';
 import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
+import { performanceDiagnosticsEnabled } from '../../core/perf';
 import { calendarAccess } from '../../core/calendarAccess';
 import { lastOfMonth } from '../../core/habitHistory';
 import { overallDay } from '../../core/overallProgress';
@@ -48,6 +49,7 @@ const mealTitle: Record<Meal, string> = { breakfast: 'Breakfast', lunch: 'Lunch'
 
 export default function Home() {
   const { profile, language, changed } = useApp();
+  const focused = useIsFocused();
   // Reloads only while this tab is focused (see useScreenRevision).
   const revision = useScreenRevision();
   const p = usePalette();
@@ -91,27 +93,23 @@ export default function Home() {
     return () => { active = false; };
   }, [revision, selectedDay, nutritionAttempt, nutritionReady, nutritionFailed]);
   const homeStatus = dataLoad.status === 'error' || nutritionLoad.status === 'error' ? 'error' : dataLoad.status === 'ready' && nutritionLoad.status === 'ready' ? 'ready' : 'loading';
-  // Mount the other tabs in the background, one at a time, once Home shows real content. A tab's
-  // first mount is the costly part of its first visit (measured on a Redmi dev build: 0.75–1.7 s of
-  // JS before the destination appeared); a preloaded tab opens like a repeat visit and already has
-  // its local data. Spaced out so a tap during preloading waits for at most one screen.
-  const preloadStarted = useRef(false);
+  // Prefetch idle destinations after Home has content. Pause the queue as soon as Home loses
+  // focus so first-load rendering cannot compete with background route initialization.
+  const preloadIndex = useRef(0);
   useEffect(() => {
-    if (homeStatus !== 'ready' || preloadStarted.current) return;
-    preloadStarted.current = true;
-    const queue = [...TAB_PRELOAD_ORDER];
+    if (!focused || homeStatus !== 'ready' || preloadIndex.current >= TAB_PRELOAD_ORDER.length) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const next = (delay: number) => {
       timer = setTimeout(() => {
-        const href = queue.shift();
+        const href = TAB_PRELOAD_ORDER[preloadIndex.current++];
         if (!href) return;
-        try { router.prefetch(href); if (__DEV__) console.info(`[perf] preload ${href}`); } catch (error) { if (__DEV__) console.warn('[perf] preload failed', href, error); }
-        next(TAB_PRELOAD_GAP_MS);
+        try { router.prefetch(href); if (performanceDiagnosticsEnabled()) console.info(`[perf] preload ${href}`); } catch (error) { if (performanceDiagnosticsEnabled()) console.warn('[perf] preload failed', href, error); }
+        if (preloadIndex.current < TAB_PRELOAD_ORDER.length) next(TAB_PRELOAD_GAP_MS);
       }, delay);
     };
     next(TAB_PRELOAD_DELAY_MS);
     return () => { if (timer) clearTimeout(timer); };
-  }, [homeStatus]);
+  }, [focused, homeStatus]);
   const retryHome = () => { if (dataLoad.status === 'error') dataLoad.retry(); if (nutritionLoad.status === 'error') nutritionLoad.retry(); };
 
   const [today, setToday] = useState(dayKey);
@@ -359,7 +357,7 @@ export default function Home() {
     <YearCalendarSheet visible={yearOpen} onClose={() => setYearOpen(false)} access={access} year={year} onYear={setYear} firstYear={Number(firstDay.slice(0, 4))}
       today={today} locale={locale} miniFor={miniFor} summaryFor={month => yearSummaries.get(month) ?? 'no record'}
       onMonth={month => { calendar.go(month); setCalendarDay(`${month}-01`); setMonthOpen(true); }} checking={!subscription.ready && !subscription.error} onUpgrade={() => router.push('/paywall')}/>
-    <BottomSheet visible={foodOpen} title="Add food" onClose={() => setFoodOpen(false)}>{close => <FoodSheet key={`${nextMeal}:${selectedDay}`} entry={null} meal={nextMeal} day={selectedDay} close={close} onSaved={() => changed()}/>}</BottomSheet>
+    <BottomSheet layout="fixed" visible={foodOpen} title="Add food" onClose={() => setFoodOpen(false)}>{close => <FoodSheet key={`${nextMeal}:${selectedDay}`} entry={null} meal={nextMeal} day={selectedDay} close={close} onSaved={() => changed()}/>}</BottomSheet>
   </Page>;
 }
 
@@ -455,7 +453,7 @@ function UpNextRow({ icon, caption, title, detail, onOpen, action, done = false,
         {!!detail && <Text numberOfLines={1} style={{ color: p.accent, fontFamily: fonts.semibold, fontSize: 11.5 }}>{detail}</Text>}
       </View>
     </Pressable>
-    {action ? <MotionPressable pressScale={0.86} accessibilityRole="button" accessibilityLabel={action.label} onPress={() => { void action.onPress(); }} style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', ...candyStyle(p) }}><Ionicons name={action.icon} size={20} color={p.candyInk}/></MotionPressable>
+    {action ? <MotionPressable pressScale={0.86} accessibilityRole="button" accessibilityLabel={action.label} onPress={() => { void action.onPress(); }} style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', ...candyStyle(p), borderWidth: 1, borderColor: p.accentButtonBorder }}><Ionicons name={action.icon} size={20} color={p.candyInk}/></MotionPressable>
       : link ? <Pressable accessibilityRole="button" onPress={onOpen} style={{ paddingHorizontal: 8, paddingVertical: 6 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>{link}</Text></Pressable>
         : <Ionicons name="chevron-forward" size={16} color={p.text}/>}
   </View>;

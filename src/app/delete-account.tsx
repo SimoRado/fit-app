@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Alert, Linking, Platform, TextInput, View } from 'react-native';
+import { Linking, Platform, TextInput, View } from 'react-native';
+import { showAppDialog } from '../ui/appDialogState';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth, useSession } from '@clerk/expo';
 import * as Crypto from 'expo-crypto';
@@ -13,6 +14,7 @@ import { deletionFailure } from '../core/accountDeletionErrors';
 import { localize } from '../core/i18n';
 import { useApp } from '../state/app';
 import { useSubscription } from '../state/subscriptions';
+import { purchaseFlight } from '../services/purchaseFlight';
 import { Button, Card, Field, message, Page, styles } from '../ui/components';
 import { Text } from '../ui/LocalizedText';
 import { colors, fonts } from '../ui/theme';
@@ -89,10 +91,10 @@ export default function DeleteAccount() {
   }
   function offerManualFallback(receipt: string, detail: string) {
     setNotice(detail);
-    Alert.alert(tr('Apple authorization could not be revoked automatically'), tr('You can still delete your Cubyfit account. After deletion, manually remove Cubyfit in iPhone Settings: your name, Sign in with Apple, Cubyfit, Stop Using Apple ID.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      { text: tr('Delete and show manual Apple steps'), style: 'destructive', onPress: () => { void manualAppleFallback(receipt); } },
-    ]);
+    showAppDialog({ title: tr('Apple authorization could not be revoked automatically'), message: tr('You can still delete your Cubyfit account. After deletion, manually remove Cubyfit in iPhone Settings: your name, Sign in with Apple, Cubyfit, Stop Using Apple ID.'), variant: 'destructive', dismissible: false, actions: [
+      { label: tr('Cancel'), tone: 'secondary' },
+      { label: tr('Delete and show manual Apple steps'), tone: 'destructive', onPress: () => manualAppleFallback(receipt) },
+    ] });
   }
   async function authorizeApple(challenge: AppleChallenge, receipt: string, allowManualFallback: boolean) {
     if (Platform.OS !== 'ios' || !(await AppleAuthentication.isAvailableAsync())) {
@@ -133,11 +135,13 @@ export default function DeleteAccount() {
   }
   async function submit() {
     if (!userId || !verified || confirmation !== DELETE_PHRASE) return;
+    if (purchaseFlight.busy) { setNotice('Wait for the current purchase or restore to finish before deleting your account.'); return; }
     setBusy(true);
     try {
       const sessionToken = await getToken({ skipCache: true });
       if (!sessionToken) throw Error('Sign in again before deleting your account.');
       const requestReceipt = await getOrCreateReceipt();
+      if (purchaseFlight.busy) { setNotice('Wait for the current purchase or restore to finish before deleting your account.'); return; }
       // The SecureStore receipt is durable before the server can accept deletion. A lost action
       // response therefore still leaves the device with the completion capability it needs.
       const result = await prepare({ confirmation: SERVER_CONFIRMATION, sessionToken, receipt: requestReceipt });
@@ -149,7 +153,7 @@ export default function DeleteAccount() {
       if (!failure.jobMayExist) { await forgetDeletion(userId).catch(() => undefined); unblockAccountAfterRejectedDeletion(userId); }
       if (failure.reverify) { setVerified(false); setVerificationReady(false); setCode(''); }
       setNotice(failure.message);
-      Alert.alert(failure.title, failure.message);
+      showAppDialog({ title: failure.title, message: failure.message, variant: 'error' });
     }
     finally { setBusy(false); }
   }
@@ -178,7 +182,7 @@ export default function DeleteAccount() {
       {!verified && Platform.OS === 'ios' && <><Text style={[styles.muted, { marginTop: 6 }]}>If you use Sign in with Apple and the email code does not arrive, verify with Apple instead.</Text><Button title="Verify with Apple" kind="ghost" disabled={busy || !phraseOk} onPress={verifyWithApple}/></>}
       {verified && <Text style={styles.muted}>Identity verified.</Text>}
       <Text style={[styles.label, { marginTop: 8 }]}>3 · Delete</Text>
-      <Button title="Permanently delete account" kind="danger" disabled={busy || !verified || !phraseOk} onPress={submit}/>
+      <Button title="Permanently delete account" kind="danger" disabled={busy || subscription.busy || !verified || !phraseOk} onPress={submit}/>
     </Card>
     {!!notice && <Text style={styles.muted}>{notice}</Text>}
     <View><Button title="Keep my account" kind="ghost" onPress={() => router.back()}/></View>

@@ -236,6 +236,17 @@ describe('active workout statistics', () => {
     expect(activeExerciseIndex(marked)).toBe(-1);
   });
 
+  it('counts later exercises completed first without changing routine order', () => {
+    const items = [
+      { exerciseId: 'lat-pulldown', sets: [{ reps: '10', weight: '40', completed: false }] },
+      { exerciseId: 'barbell-row', sets: [{ reps: '8', weight: '60', completed: true }] },
+    ];
+    expect(workoutTotals(items)).toEqual({ totalSets: 2, doneSets: 1, volume: 480, exercises: 2 });
+    expect(items.map(item => item.exerciseId)).toEqual(['lat-pulldown', 'barbell-row']);
+    const finished = [{ ...items[0], sets: [{ ...items[0].sets[0], completed: true }] }, items[1]];
+    expect(workoutTotals(finished)).toEqual({ totalSets: 2, doneSets: 2, volume: 880, exercises: 2 });
+  });
+
   it('shows previous performance from the latest other completed session', () => {
     const workout = (id: string, day: string, completed = 1) => ({ id, owner_id: 'o', name: 'Push', day, started_at: `${day}T10:00:00Z`, duration_min: 50, notes: '', completed, created_at: day }) as Workout;
     const workouts = [workout('old', '2026-11-01'), workout('recent', '2026-11-08'), workout('live', '2026-11-14', 0)];
@@ -284,6 +295,9 @@ describe('screens use the shared engine, both themes and reduced motion', () => 
     expect(workout).toContain('finishLiveWorkout(close)');
     expect(workout).toContain('workoutTotals(draft.items)');
     expect(workout).toContain('<SetRow');
+    expect(workout).toContain('<WorkoutOpeningSkeleton/>');
+    expect(workout).toContain('onRetry={() => setLoadAttempt(value => value + 1)}');
+    expect(workout).not.toContain('opacity: live && (finished || upcoming)');
   });
   it('builder, picker and set rows use theme tokens and respect reduced motion', () => {
     for (const path of ['src/ui/SetRow.tsx', 'src/app/routine-form.tsx', 'src/ui/ExerciseBrowser.tsx']) {

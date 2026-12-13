@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Alert, Keyboard, ScrollView, TextInput, useWindowDimensions, View, type HostInstance } from 'react-native';
+import { Keyboard, ScrollView, TextInput, useWindowDimensions, View, type HostInstance } from 'react-native';
+import { showAppDialog } from './appDialogState';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -149,7 +150,7 @@ export function HabitEditor({ habit, startDay, initialMode = 'time', close, onSa
           await repo.saveHabit(withoutReminder, { isPremium: subscription.isPremium });
           setRemind(false);
           onSaved(withoutReminder); close();
-          Alert.alert('Habit saved without a reminder', 'Android could not schedule this reminder. Check notification access or update the Development Client, then edit the habit to try again.');
+          showAppDialog({ title: 'Habit saved without a reminder', message: 'Android could not schedule this reminder. Check notification access or update the Development Client, then edit the habit to try again.', variant: 'warning' });
         }
         return;
       }

@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
-import { router, useNavigation, usePathname, useRoute } from 'expo-router';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { router, useFocusEffect, useNavigation, usePathname, useRoute } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getActiveLanguage, localize } from '../core/i18n';
@@ -9,11 +9,13 @@ import { markTabPhase } from '../core/perf';
 import { colors, fonts, spacing, radii } from './theme';
 import { useApp } from '../state/app';
 import { Text } from './LocalizedText';
-import { useReducedMotion, useTabMotion } from './motion';
-import { PageReveal } from './PageReveal';
 import { MotionPressable } from './MotionPressable';
 import { PageBackground, candyStyle } from './LotusArt';
 import { useKeyboardAvoidance } from './useKeyboardAvoidance';
+import { showAppDialog } from './appDialogState';
+import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { takeTabTransition } from '../core/tabTransition';
+import { useReducedMotion } from './motion';
 
 export const styles = {
   get page() { return { flex: 1 as const, backgroundColor: colors.bg }; },
@@ -60,16 +62,19 @@ export function Page({ title, children, headerAction, eyebrow, headerContent, fo
   const ownTab = tabRouteNames.has(route.name);
   const tabRoute = ownTab || ['/', '/nutrition', '/habits', '/workouts', '/progress', '/profile'].includes(pathname);
   const tabName = ownTab ? route.name : pathname === '/' ? 'index' : pathname.slice(1).split('/')[0];
-  const { transition } = useTabMotion();
   const reducedMotion = useReducedMotion();
-  const revealActive = !reducedMotion && tabRoute && transition.sequence > 0 && transition.route === tabName;
-  // Development-only timing: tab tap → this destination committed → its first drawn frame.
-  useEffect(() => {
-    if (!tabRoute || transition.sequence === 0 || transition.route !== tabName) return;
-    markTabPhase(tabName, 'committed');
+  const entranceOffset = useSharedValue(0);
+  const entranceStyle = useAnimatedStyle(() => ({ transform: [{ translateX: entranceOffset.value }] }));
+  // Development-only timing: first visible frame for the focused destination.
+  useFocusEffect(useCallback(() => {
+    if (!tabRoute) return;
+    const offset = takeTabTransition(tabName);
+    cancelAnimation(entranceOffset);
+    entranceOffset.set(reducedMotion ? 0 : offset);
+    if (offset && !reducedMotion) entranceOffset.set(withTiming(0, { duration: 200, easing: Easing.out(Easing.cubic) }));
     const frame = requestAnimationFrame(() => markTabPhase(tabName, 'first frame'));
-    return () => cancelAnimationFrame(frame);
-  }, [tabRoute, tabName, transition.route, transition.sequence]);
+    return () => { cancelAnimationFrame(frame); cancelAnimation(entranceOffset); entranceOffset.set(0); };
+  }, [tabRoute, tabName, reducedMotion, entranceOffset]));
   const showBack = !tabRoute && pathname !== '/onboarding';
   const compactHeader = !tabRoute && pathname !== '/onboarding';
   // Volt prototype: tab screens use a 44px `.top` row (eyebrow + actions) above a 41px
@@ -110,9 +115,9 @@ export function Page({ title, children, headerAction, eyebrow, headerContent, fo
       </Animated.ScrollView>;
   return <View ref={containerRef} style={{ flex: 1, backgroundColor: colors.bg }}>
     <PageBackground fade={pathname !== '/onboarding'}/>
-    <View style={{ flex: 1 }}>
-      {tabRoute ? <PageReveal sequence={revealActive ? transition.sequence : 0}>{pageContent}</PageReveal> : pageContent}
-    </View>
+    <Reanimated.View style={[{ flex: 1 }, entranceStyle]}>
+      {pageContent}
+    </Reanimated.View>
     {/* Plain-colour status-bar scrim (fades in only after scrolling). Keeping a second SVG scene here
         made every mounted tab paint its decoration twice on a palette change. */}
     <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, overflow: 'hidden', backgroundColor: colors.bg, opacity: scrimOpacity }}/>
@@ -154,6 +159,7 @@ export function Button({ title, onPress, kind = 'primary', disabled = false, siz
     <MotionPressable accessibilityRole="button" accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={press}
       style={[styles.button, size === 'hero' && { minHeight: 58, paddingHorizontal: 24 }, kind === 'primary' && !inactive && { overflow: 'visible', boxShadow: '0px 10px 22px -8px ' + colors.candyGlow }, { direction: language === 'ar' ? 'rtl' : 'ltr', opacity: disabled ? .45 : pending ? .8 : 1 }]}>
       {kind === 'primary' ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radii.pill }, candyStyle(colors, 'none')]}/> : <AngularBackground color={color} border={kind === 'ghost' ? colors.borderStrong : color}/>}
+      {kind === 'primary' && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radii.pill, borderWidth: 1, borderColor: colors.accentButtonBorder }]}/>}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 1 }}>
         {pending && <ActivityIndicator size="small" color={textColor}/>}
         <Text style={[styles.buttonText, { color: textColor, flexShrink: 1 }, size === 'hero' && { fontFamily: fonts.displayHeavy, fontSize: 17 }]}>{title}</Text>
@@ -179,7 +185,7 @@ export function Choices<T extends string>({ label, options, value, onChange, com
     <View style={{ flexDirection: 'row', flexWrap: equalRow ? 'nowrap' : 'wrap', gap: equalRow ? 6 : 8 }}>{options.map(option => {
       const display = ['7', '30', '90'].includes(option) ? (compact ? option + (language === 'fr' ? ' J' : language === 'ar' ? ' ي' : ' D') : 'Last ' + option + ' days') : option;
       const selected = option === value;
-      return <MotionPressable selected={selected} pressScale={0.97} accessibilityRole="radio" accessibilityLabel={localize(['7', '30', '90'].includes(option) ? 'Last ' + option + ' days' : option, language)} accessibilityState={{ selected }} key={option} onPress={() => onChange(option)} style={{ minHeight: equalRow ? 54 : 44, justifyContent: 'center', flex: equalRow ? 1 : undefined, minWidth: 0 }}><View style={{ minHeight: equalRow ? 54 : pill ? 36 : 44, paddingHorizontal: equalRow ? 4 : 16, paddingVertical: pill ? 6 : 10, backgroundColor: selected ? colors.accent : colors.card, borderWidth: 1.5, borderColor: selected ? colors.accent : colors.borderStrong, borderRadius: radii.pill, justifyContent: 'center', alignItems: equalRow ? 'center' : undefined }}><Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: selected ? '700' : '600', fontSize: equalRow ? 12.5 : undefined, textAlign: equalRow ? 'center' : undefined }}>{display}</Text></View></MotionPressable>;
+      return <MotionPressable selected={selected} pressScale={0.97} accessibilityRole="radio" accessibilityLabel={localize(['7', '30', '90'].includes(option) ? 'Last ' + option + ' days' : option, language)} accessibilityState={{ selected }} key={option} onPress={() => onChange(option)} style={{ minHeight: equalRow ? 54 : 44, justifyContent: 'center', flex: equalRow ? 1 : undefined, minWidth: 0 }}><View style={{ minHeight: equalRow ? 54 : pill ? 36 : 44, paddingHorizontal: equalRow ? 4 : 16, paddingVertical: pill ? 6 : 10, backgroundColor: selected ? colors.accent : colors.card, borderWidth: 1.5, borderColor: selected ? colors.accentChipBorder : colors.borderStrong, borderRadius: radii.pill, justifyContent: 'center', alignItems: equalRow ? 'center' : undefined }}><Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: selected ? '700' : '600', fontSize: equalRow ? 12.5 : undefined, textAlign: equalRow ? 'center' : undefined }}>{display}</Text></View></MotionPressable>;
     })}</View>
   </View>;
 }
@@ -188,14 +194,18 @@ export function MultiChoices<T extends string>({ label, options, value, onChange
   return <View style={{ gap: 8, direction: language === 'ar' ? 'rtl' : 'ltr' }}><Text style={styles.label}>{label}</Text>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{options.map(option => {
       const selected = value.includes(option);
-      return <MotionPressable selected={selected} pressScale={0.97} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} key={option} onPress={() => onChange(selected ? value.filter(item => item !== option) : [...value, option])} style={{ minHeight: columns ? 62 : 44, paddingHorizontal: columns ? 8 : 16, paddingVertical: 10, backgroundColor: selected ? colors.accent : colors.card, borderWidth: 1.5, borderColor: selected ? colors.accent : colors.borderStrong, borderRadius: radii.pill, justifyContent: 'center', alignItems: columns ? 'center' : undefined, width: columns ? '48%' : undefined, flexGrow: columns ? 1 : undefined }}><Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: selected ? '700' : '600', fontSize: columns ? 12.5 : undefined, textAlign: columns ? 'center' : undefined }}>{option}</Text></MotionPressable>;
+      return <MotionPressable selected={selected} pressScale={0.97} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} key={option} onPress={() => onChange(selected ? value.filter(item => item !== option) : [...value, option])} style={{ minHeight: columns ? 62 : 44, paddingHorizontal: columns ? 8 : 16, paddingVertical: 10, backgroundColor: selected ? colors.accent : colors.card, borderWidth: 1.5, borderColor: selected ? colors.accentChipBorder : colors.borderStrong, borderRadius: radii.pill, justifyContent: 'center', alignItems: columns ? 'center' : undefined, width: columns ? '48%' : undefined, flexGrow: columns ? 1 : undefined }}><Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: selected ? '700' : '600', fontSize: columns ? 12.5 : undefined, textAlign: columns ? 'center' : undefined }}>{option}</Text></MotionPressable>;
     })}</View>
   </View>;
 }
 export function Empty({ text = 'Nothing recorded yet' }: { text?: string }) { return <Text style={styles.muted}>{text}</Text>; }
 export function confirm(title: string, action: () => void | Promise<void>, body = 'This cannot be undone.', actionLabel = 'Delete') {
   const language = getActiveLanguage();
-  Alert.alert(localize(title, language), localize(body, language), [{ text: localize('Cancel', language), style: 'cancel' }, { text: localize(actionLabel, language), style: 'destructive', onPress: () => { try { void Promise.resolve(action()).catch(message); } catch (error) { message(error); } } }]);
+  const destructive = /^(delete|remove|discard|reset)/i.test(actionLabel);
+  showAppDialog({ title: localize(title, language), message: localize(body, language), variant: destructive ? 'destructive' : 'info', dismissible: false, actions: [
+    { label: localize('Cancel', language), tone: 'secondary' },
+    { label: localize(actionLabel, language), tone: destructive ? 'destructive' : 'primary', onPress: action },
+  ] });
 }
-export function notify(title: string, body: string) { const language = getActiveLanguage(); Alert.alert(localize(title, language), localize(body, language)); }
-export function message(error: unknown) { const language = getActiveLanguage(); const issues = error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues); const detail = issues ? 'Please enter valid values in all required fields.' : storageErrorMessage(error); Alert.alert(localize('Please check your entry', language), localize(detail, language)); }
+export function notify(title: string, body: string) { const language = getActiveLanguage(); showAppDialog({ title: localize(title, language), message: localize(body, language), variant: 'info' }); }
+export function message(error: unknown) { const language = getActiveLanguage(); const issues = error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues); const detail = issues ? 'Please enter valid values in all required fields.' : storageErrorMessage(error); showAppDialog({ title: localize('Please check your entry', language), message: localize(detail, language), variant: 'error' }); }

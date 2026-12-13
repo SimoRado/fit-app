@@ -1,6 +1,7 @@
 import { animationValue } from '../../ui/animationValue';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
+import { showAppDialog } from '../../ui/appDialogState';
 import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -107,10 +108,10 @@ export default function Habits() {
   const [firstHistoryDay, setFirstHistoryDay] = useState<string | null>(null);
 
   const showHabitLimit = useCallback(() => {
-    Alert.alert('Free plan limit reached', 'You can track up to 3 habits on Cubyfit Free. Upgrade to Pro for unlimited habits.', [
-      { text: 'Not now', style: 'cancel' },
-      { text: 'Upgrade to Pro', onPress: () => router.push('/paywall') },
-    ]);
+    showAppDialog({ title: 'Free plan limit reached', message: 'You can track up to 3 habits on Cubyfit Free. Upgrade to Pro for unlimited habits.', actions: [
+      { label: 'Not now', tone: 'secondary' },
+      { label: 'Upgrade to Pro', onPress: () => router.push('/paywall') },
+    ] });
   }, []);
 
   useEffect(() => {

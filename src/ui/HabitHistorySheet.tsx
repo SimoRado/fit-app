@@ -275,7 +275,7 @@ function YearView({ year, rows, today, locale, width, canPrevious, canNext, onYe
     </Animated.View> : <View style={{ height: 320, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={p.accent}/></View>}
     <HistoryScale/>
     <Pressable accessibilityRole="button" accessibilityLabel={`Share my year ${year}`} onPress={onShare}
-      style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 999, backgroundColor: p.g1 }}>
+      style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 999, backgroundColor: p.g1, borderWidth: 1, borderColor: p.accentButtonBorder }}>
       <Ionicons name="share-outline" size={18} color={p.plInk}/><Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 15 }}>Share my year</Text>
     </Pressable>
   </>;

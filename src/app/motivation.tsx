@@ -192,7 +192,7 @@ function DeckLoadFailure({ width, height, onRetry }: { width: number; height: nu
   return <View accessibilityRole="alert" style={{ width, height, borderRadius: 28, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.borderStrong, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 28 }}>
     <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 18, textAlign: 'center' }}>Cards are unavailable right now.</Text>
     <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 19, textAlign: 'center' }}>Your saved cards are safe. Try loading today’s deck again.</Text>
-    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onRetry} style={{ marginTop: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: p.g1 }}>
+    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onRetry} style={{ marginTop: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: p.g1, borderWidth: 1, borderColor: p.accentButtonBorder }}>
       <Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Try again</Text>
     </MotionPressable>
   </View>;
@@ -203,7 +203,7 @@ function EmptyCategory({ width, height, onReset }: { width: number; height: numb
   return <View style={{ width, height, borderRadius: 28, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.borderStrong, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 28 }}>
     <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 18, textAlign: 'center' }}>No card from this category today.</Text>
     <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 19, textAlign: 'center' }}>Your daily cards are chosen from every category. Try All, or come back tomorrow.</Text>
-    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onReset} style={{ marginTop: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: p.g1 }}>
+    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onReset} style={{ marginTop: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: p.g1, borderWidth: 1, borderColor: p.accentButtonBorder }}>
       <Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Show all</Text>
     </MotionPressable>
   </View>;

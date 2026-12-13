@@ -19,6 +19,10 @@ export type Palette = {
   muted: string;
   subtle: string;
   accent: string;
+  /** One-pixel edges for filled primary buttons, accent chips, and bright quick actions. */
+  accentButtonBorder: string;
+  accentChipBorder: string;
+  brightButtonBorder: string;
   accentText: string;
   accentInk: string;
   titleAccent: string;
@@ -130,7 +134,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       cardShadow: '#0B1446', glowA: 'transparent', glowB: 'transparent', chartFill: '#1D2E8F',
       bg: '#F5F9FF', card: '#FFFFFF', card2: '#EEF6FF', elevated: '#DDEAFB',
       text: '#0B1446', muted: '#4A5679', subtle: '#5F6A8C',
-      accent: '#1D2E8F', accentText: '#FFFFFF', accentInk: '#0B1446', titleAccent: '#1D2E8F', danger: '#B42318', dangerText: '#FFFFFF',
+      accent: '#1D2E8F', accentButtonBorder: '#172575', accentChipBorder: '#172575', brightButtonBorder: '#A9C500', accentText: '#FFFFFF', accentInk: '#0B1446', titleAccent: '#1D2E8F', danger: '#B42318', dangerText: '#FFFFFF',
       border: '#E3ECF8', borderStrong: '#CCDAEE', line3: '#8796B8',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#EEF6FF', softLime: '#F6FFC2',
       navBackground: '#FFFFFF', navActiveBackground: '#1D2E8F', navActiveText: '#FFFFFF', navActiveIcon: '#DFFF1F', softLimeText: '#0B1446',
@@ -155,7 +159,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       cardShadow: '#000000', glowA: 'transparent', glowB: 'transparent', chartFill: '#9CCBFF',
       bg: '#000000', card: '#0B0E1A', card2: '#141A2E', elevated: '#1E2642',
       text: '#EEF6FF', muted: '#A8B0C8', subtle: '#7E87A3',
-      accent: '#9CCBFF', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
+      accent: '#9CCBFF', accentButtonBorder: '#A9C500', accentChipBorder: '#78A9D9', brightButtonBorder: '#A9C500', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
       border: '#151B30', borderStrong: '#252D4A', line3: '#454F75',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#1E2642', softLime: 'rgba(223,255,31,0.1)',
       navBackground: '#0B0E1A', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
@@ -181,7 +185,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       cardShadow: '#000000', glowA: 'transparent', glowB: 'transparent', chartFill: '#9CCBFF',
       bg: '#0A0E26', card: '#121A3D', card2: '#1A2350', elevated: '#252F66',
       text: '#EEF6FF', muted: '#A9B3DA', subtle: '#8691C2',
-      accent: '#9CCBFF', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
+      accent: '#9CCBFF', accentButtonBorder: '#A9C500', accentChipBorder: '#78A9D9', brightButtonBorder: '#A9C500', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
       border: '#1B2350', borderStrong: '#2A3470', line3: '#4B5594',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#1A2350', softLime: 'rgba(223,255,31,0.12)',
       navBackground: '#121A3D', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
@@ -205,7 +209,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       light: true, style: 'lotus',
       bg: '#F3F8FF', card: '#FFFFFF', card2: '#F1EBFC', elevated: '#E8DCF8',
       text: '#2A0950', muted: '#5B5075', subtle: '#6E6588',
-      accent: '#7E30E1', accentText: '#FFFFFF', accentInk: '#2A0950', titleAccent: '#7E30E1', danger: '#B42318', dangerText: '#FFFFFF', dangerSoft: '#FDECEA',
+      accent: '#7E30E1', accentButtonBorder: '#6825C1', accentChipBorder: '#6825C1', brightButtonBorder: '#BC50C1', accentText: '#FFFFFF', accentInk: '#2A0950', titleAccent: '#7E30E1', danger: '#B42318', dangerText: '#FFFFFF', dangerSoft: '#FDECEA',
       border: '#ECE4F8', borderStrong: '#DAD5E9', line3: '#9990B4',
       lime: '#E26EE5', blue: '#B98AF0', paleBlue: '#E6D6FA', ice: '#F1EBFC', softLime: '#FBE4FB',
       navBackground: '#FFFFFF', navActiveBackground: '#7E30E1', navActiveText: '#FFFFFF', navActiveIcon: '#FFFFFF', softLimeText: '#2A0950',
@@ -232,7 +236,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       light: false, style: 'lotus',
       bg: '#12061F', card: '#1C0B30', card2: '#261041', elevated: '#311654',
       text: '#F3F8FF', muted: '#C7B8E3', subtle: '#9A88BC',
-      accent: '#E9A2EC', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
+      accent: '#E9A2EC', accentButtonBorder: '#BC50C1', accentChipBorder: '#C879CD', brightButtonBorder: '#BC50C1', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
       border: '#2A1347', borderStrong: '#3B1D60', line3: '#6B4D93',
       lime: '#E26EE5', blue: '#C69BFF', paleBlue: '#E9C6FA', ice: '#311654', softLime: 'rgba(226,110,229,0.1)',
       navBackground: '#1C0B30', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',
@@ -261,7 +265,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       light: false, style: 'lotus',
       bg: '#130B23', card: '#211638', card2: '#2C1E49', elevated: '#3A295E',
       text: '#F1EBFC', muted: '#B8AFD1', subtle: '#988BBD',
-      accent: '#B98AF0', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
+      accent: '#B98AF0', accentButtonBorder: '#BC50C1', accentChipBorder: '#936AC9', brightButtonBorder: '#BC50C1', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
       border: '#2C1E4A', borderStrong: '#412D67', line3: '#624D8D',
       lime: '#E26EE5', blue: '#B98AF0', paleBlue: '#E6D6FA', ice: '#2C1E49', softLime: 'rgba(226,110,229,0.12)',
       navBackground: '#211638', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',

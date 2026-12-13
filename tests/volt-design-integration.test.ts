@@ -107,6 +107,15 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(nutrition).toContain('<Horseshoe');
   });
 
+  it('Home and Nutrition use the same fixed FoodSheet layout and retain Home context', () => {
+    const home = source('src/app/(tabs)/index.tsx');
+    const nutrition = source('src/app/(tabs)/nutrition.tsx');
+    expect(home).toContain('<BottomSheet layout="fixed" visible={foodOpen} title="Add food"');
+    expect(nutrition).toContain('<BottomSheet layout="fixed" visible={sheet === \'food\'}');
+    expect(home).toContain('meal={nextMeal} day={selectedDay}');
+    expect(home).toContain('onSaved={() => changed()}');
+  });
+
   it('Train keeps routine start, the in-progress session and rest days', () => {
     const train = source('src/app/(tabs)/workouts.tsx');
     expect(train).toContain("params: { routine: routine.id, launch: issueWorkoutLaunchIntent(profile.id, routine.id) }");

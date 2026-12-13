@@ -7,6 +7,7 @@ import { activeEntitlements, customerInfoEntitlementSnapshot, hasPremium, isPurc
 import { runtimeSignals } from '../core/runtime';
 import { purchaseErrorMessage } from '../services/paywallLogic';
 import { isAccountDeletionBlocked, useAccountDeletionBlocked } from '../data/deletionLifecycle';
+import { purchaseFlight } from '../services/purchaseFlight';
 
 const revenueCatKey = resolveRevenueCatApiKey({
   development: __DEV__,
@@ -43,14 +44,20 @@ function subscriptionDiagnostic(event: string, info: CustomerInfo | null, extra:
 }
 function alignIdentity(userId: string) {
   const next = identityQueue.catch(() => undefined).then(async () => {
-    if (isAccountDeletionBlocked(userId)) return;
-    if (!loggingConfigured) {
-      loggingConfigured = true;
-      await Purchases.setLogLevel(__DEV__ ? Purchases.LOG_LEVEL.DEBUG : Purchases.LOG_LEVEL.WARN)
-        .catch(cause => reportFailure('subscriptions-log-level', cause));
-    }
-    if (!configured) { Purchases.configure({ apiKey: apiKey!, appUserID: userId, entitlementVerificationMode: Purchases.ENTITLEMENT_VERIFICATION_MODE.INFORMATIONAL }); configured = true; }
-    else if (await Purchases.getAppUserID() !== userId && !isAccountDeletionBlocked(userId)) await Purchases.logIn(userId);
+    // Take the same lock as a purchase, including after waiting for a previous
+    // operation. A new tap cannot slip between the wait and the identity change.
+    let release: (() => void) | null = null;
+    while (!release) { await purchaseFlight.waitForIdle(); release = purchaseFlight.acquire(); }
+    try {
+      if (isAccountDeletionBlocked(userId)) return;
+      if (!loggingConfigured) {
+        loggingConfigured = true;
+        await Purchases.setLogLevel(__DEV__ ? Purchases.LOG_LEVEL.DEBUG : Purchases.LOG_LEVEL.WARN)
+          .catch(cause => reportFailure('subscriptions-log-level', cause));
+      }
+      if (!configured) { Purchases.configure({ apiKey: apiKey!, appUserID: userId, entitlementVerificationMode: Purchases.ENTITLEMENT_VERIFICATION_MODE.INFORMATIONAL }); configured = true; }
+      else if (await Purchases.getAppUserID() !== userId && !isAccountDeletionBlocked(userId)) await Purchases.logIn(userId);
+    } finally { release(); }
   });
   identityQueue = next;
   return next;
@@ -189,15 +196,21 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     return () => clearInterval(timer);
   }, [ready, userId, refresh]);
   async function purchase(item: PurchasesPackage): Promise<{ outcome: 'success' | 'cancelled'; premium: boolean }> {
-    if (busyRef.current) return { outcome: 'cancelled', premium: hasPremium(info, entitlementId) };
-    await assertIdentity();
-    if (!Object.values(subscriptionPackages(offering)).some(candidate => candidate?.identifier === item.identifier)) throw Error('This plan is no longer available. Refresh plans.');
+    const release = purchaseFlight.acquire();
+    if (!release) throw Object.assign(new Error('Another purchase operation is running.'), { code: '15' });
     busyRef.current = true; setBusy(true); setError(null);
     const operation = `purchase-${++purchaseSequence}`;
     const previousPremium = hasPremium(info, entitlementId);
-    subscriptionDiagnostic('purchase-started', info, { operation, packageIdentifier: item.identifier, productIdentifier: item.product.identifier, previousPremium });
+    let nativeStarted = false;
+    let resultReceived = false;
     try {
+      await assertIdentity();
+      if (previousPremium) throw Object.assign(new Error('Pro is already active.'), { code: '6' });
+      if (!Object.values(subscriptionPackages(offering)).some(candidate => candidate === item)) throw Error('This plan is no longer available. Refresh plans.');
+      subscriptionDiagnostic('purchase-started', info, { operation, packageIdentifier: item.identifier, productIdentifier: item.product.identifier, previousPremium });
+      nativeStarted = true;
       const result = await Purchases.purchasePackage(item);
+      resultReceived = true;
       await assertIdentity();
       // The purchase callback is diagnostic only. A same-account verified refresh decides access.
       subscriptionDiagnostic('purchase-completed', result.customerInfo, { operation, purchaseResultReceived: true, packageIdentifier: item.identifier, productIdentifier: result.productIdentifier, identityAligned: true, previousPremium, newPremium: hasPremium(result.customerInfo, entitlementId) });
@@ -213,15 +226,35 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       return { outcome: 'success', premium: hasPremium(updated, entitlementId) };
     } catch (cause) {
       if (isPurchaseCancelled(cause)) { subscriptionDiagnostic('purchase-cancelled', info, { operation, previousPremium }); return { outcome: 'cancelled', premium: hasPremium(info, entitlementId) }; }
+      // A native transaction may have succeeded even if its response was lost.
+      // Only reconcile CustomerInfo; never retry the monetary operation here.
+      if (nativeStarted && currentUser.current === userId && ready) {
+        try {
+          await assertIdentity();
+          await Purchases.invalidateCustomerInfoCache();
+          const reconciled = await Purchases.getCustomerInfo();
+          await assertIdentity();
+          customerInfoSequence.current++; setInfo(reconciled); setRefreshFailed(false);
+          if (hasPremium(reconciled, entitlementId)) {
+            subscriptionDiagnostic('purchase-reconciled', reconciled, { operation });
+            return { outcome: 'success', premium: true };
+          }
+        } catch { /* Keep the original outcome uncertain; foreground/restore can reconcile later. */ }
+      }
       subscriptionDiagnostic('purchase-failed', info, { operation, previousPremium, errorKind: cause instanceof Error ? cause.name : 'unknown' });
-      setError(errorText(cause)); throw cause;
+      const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : '';
+      const uncertain = resultReceived || (nativeStarted && ['0', '10', '12', '16', '29', '32', '35'].includes(code));
+      const finalCause = uncertain ? Object.assign(new Error('Purchase outcome requires reconciliation.'), { code: 'purchase-uncertain' }) : cause;
+      setError(errorText(finalCause)); throw finalCause;
     }
-    finally { busyRef.current = false; setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); release(); }
   }
   async function restore(): Promise<{ premium: boolean }> {
-    if (busyRef.current) return { premium: hasPremium(info, entitlementId) };
-    await assertIdentity(); busyRef.current = true; setBusy(true); setError(null);
+    const release = purchaseFlight.acquire();
+    if (!release) throw Object.assign(new Error('Another purchase operation is running.'), { code: '15' });
+    busyRef.current = true; setBusy(true); setError(null);
     try {
+      await assertIdentity();
       const restored = await Purchases.restorePurchases();
       await assertIdentity();
       subscriptionDiagnostic('restore-customer-info', restored, { restoreResultReceived: true });
@@ -232,7 +265,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       return { premium: hasPremium(updated, entitlementId) };
     }
     catch (cause) { setError(errorText(cause)); throw cause; }
-    finally { busyRef.current = false; setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); release(); }
   }
   const safeInfo = visibleCustomerInfo(info, userId, identifiedUser);
   const safeReady = ready && !!safeInfo;

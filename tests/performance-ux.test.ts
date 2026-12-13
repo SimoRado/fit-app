@@ -83,7 +83,7 @@ describe('routine saving', () => {
     const form = source('src/app/routine-form.tsx');
     expect(form).toContain('if (savingRef.current) return;');
     expect(form).toContain('if (!liveKeys.has(key)) continue;');
-    expect(form).toContain("{ text: localize('Try again', language), onPress: () => { void save(); } }");
+    expect(form).toContain("{ label: localize('Try again', language), onPress: save }");
     expect(form.indexOf('await repo.saveRoutineDraft')).toBeLessThan(form.indexOf('setLeaving(true)', form.indexOf('await repo.saveRoutineDraft')));
     const button = source('src/ui/components.tsx');
     expect(button).toContain('if (disabled || pendingRef.current) return;');

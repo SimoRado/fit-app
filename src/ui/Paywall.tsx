@@ -4,7 +4,8 @@
  * CustomerInfo (see SubscriptionProvider).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { showAppDialog } from './appDialogState';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { paywallLayout } from '../core/deviceLayout';
@@ -79,8 +80,8 @@ export function Paywall({ onClose }: { onClose: () => void }) {
     pending.current = true; setWorking('purchase'); setNotice(null);
     try {
       const result = await subscription.purchase(item);
-      if (result.outcome === 'cancelled') { setNotice('Purchase cancelled. You have not been charged.'); return; }
-      if (result.premium) { Alert.alert('Welcome to Cubyfit Pro', 'Your Pro access is active.', [{ text: 'Continue', onPress: onClose }]); return; }
+      if (result.outcome === 'cancelled') { setNotice(purchaseErrorMessage({ code: '1' })); return; }
+      if (result.premium) { showAppDialog({ title: 'Welcome to Cubyfit Pro', message: 'Your Pro access is active.', variant: 'success', dismissible: false, actions: [{ label: 'Continue', onPress: onClose }] }); return; }
       setNotice('The store confirmed your purchase, but Pro is not active on this account yet. Wait a moment, then tap Restore purchases.');
     } catch (error) { setNotice(purchaseErrorMessage(error)); }
     finally { pending.current = false; setWorking(null); }
@@ -90,9 +91,9 @@ export function Paywall({ onClose }: { onClose: () => void }) {
     pending.current = true; setWorking('restore'); setNotice(null);
     try {
       const result = await subscription.restore();
-      if (result.premium) Alert.alert('Purchases restored', 'Your Cubyfit Pro access is active.', [{ text: 'Continue', onPress: onClose }]);
+      if (result.premium) showAppDialog({ title: 'Purchases restored', message: 'Your Cubyfit Pro access is active.', variant: 'success', dismissible: false, actions: [{ label: 'Continue', onPress: onClose }] });
       else setNotice(`No active Cubyfit Pro subscription was found for this ${storeName(platform)} account.`);
-    } catch (error) { setNotice(`${purchaseErrorMessage(error)} You can retry Restore purchases.`); }
+    } catch (error) { setNotice(purchaseErrorMessage(error)); }
     finally { pending.current = false; setWorking(null); }
   }
   async function manage() {
@@ -109,7 +110,7 @@ export function Paywall({ onClose }: { onClose: () => void }) {
       {termsUrl && privacyUrl && <Text style={{ color: p.muted }}>·</Text>}
       {privacyUrl && <Text accessibilityRole="link" onPress={() => { void Linking.openURL(privacyUrl); }} style={{ color: p.text, fontFamily: fonts.semibold, fontSize: 13, textDecorationLine: 'underline' }}>Privacy Policy</Text>}
       {(termsUrl || privacyUrl) && <Text style={{ color: p.muted }}>·</Text>}
-      <Text accessibilityRole="button" onPress={() => { void restore(); }} style={{ color: p.text, fontFamily: fonts.semibold, fontSize: 13, textDecorationLine: 'underline' }}>{working === 'restore' ? 'Restoring…' : 'Restore purchases'}</Text>
+      <Text accessibilityRole="button" accessibilityState={{ disabled: !!working || subscription.busy }} onPress={() => { if (!working && !subscription.busy) void restore(); }} style={{ color: p.text, fontFamily: fonts.semibold, fontSize: 13, textDecorationLine: 'underline', opacity: working || subscription.busy ? 0.5 : 1 }}>{working === 'restore' ? 'Restoring…' : 'Restore purchases'}</Text>
     </View>
     {__DEV__ && (!termsUrl || !privacyUrl) && <Text style={{ color: p.danger, fontSize: 11, textAlign: 'center' }}>DEV: set EXPO_PUBLIC_TERMS_URL and EXPO_PUBLIC_PRIVACY_URL — legal links are hidden until real URLs exist.</Text>}
   </View>;
@@ -173,7 +174,7 @@ export function Paywall({ onClose }: { onClose: () => void }) {
         <PrimaryButton title="Try again" onPress={() => { void subscription.refresh().catch(() => undefined); }} small/>
       </View> : <>
         <View style={{ gap: 12, marginTop: 22 }}>
-          {plans.map(item => <PlanCard key={item.kind} plan={item} selected={plan?.kind === item.kind} badge={item.kind === 'annual' && savings ? `Save ${savings}%` : null} onPress={() => setSelected(item.kind)}/>)}
+          {plans.map(item => <PlanCard key={item.kind} plan={item} selected={plan?.kind === item.kind} badge={item.kind === 'annual' && savings ? `Save ${savings}%` : null} onPress={() => { if (!working && !subscription.busy) setSelected(item.kind); }}/>)}
         </View>
         {plan && <Timeline plan={plan}/>}
       </>}

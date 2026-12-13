@@ -108,9 +108,9 @@ describe('tab transition', () => {
     expect(reveal).toContain('PAGE_REVEAL_MS = 200');
     expect(reveal).toContain('START_OPACITY = 0.45');
   });
-  it('preloads the other tabs one at a time only after Home shows real content', () => {
+  it('pauses background preloading when Home loses focus', () => {
     const home = source('src/app/(tabs)/index.tsx');
-    expect(home).toContain("if (homeStatus !== 'ready' || preloadStarted.current) return;");
+    expect(home).toContain("if (!focused || homeStatus !== 'ready' || preloadIndex.current >= TAB_PRELOAD_ORDER.length) return;");
     expect(home).toContain("const TAB_PRELOAD_ORDER = ['/(tabs)/workouts', '/(tabs)/nutrition', '/(tabs)/habits', '/(tabs)/progress'] as const;");
     expect(home).toContain('router.prefetch(href)');
     expect(home).toContain('return () => { if (timer) clearTimeout(timer); };');

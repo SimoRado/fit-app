@@ -31,7 +31,7 @@ export function SavedLibrary({ cards, language, contentWidth, savedIds, onToggle
     <View style={{ width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: p.soft1 }}><Ionicons name="heart-outline" size={30} color={p.accent}/></View>
     <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 20, textAlign: 'center' }}>Nothing saved yet</Text>
     <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, textAlign: 'center', maxWidth: 260 }}>Tap the heart on any card to keep it here. Saved cards stay with you, even after the day ends.</Text>
-    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onBrowse} style={{ marginTop: 4, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 999, backgroundColor: p.g1 }}>
+    <MotionPressable pressScale={0.96} accessibilityRole="button" onPress={onBrowse} style={{ marginTop: 4, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 999, backgroundColor: p.g1, borderWidth: 1, borderColor: p.accentButtonBorder }}>
       <Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Browse cards</Text>
     </MotionPressable>
   </Animated.View>;

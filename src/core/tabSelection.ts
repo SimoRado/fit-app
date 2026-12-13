@@ -1,13 +1,14 @@
-/**
- * The navigator's selected route is authoritative. A pending key exists only
- * from a user tab press until that navigator state commits, so the tab bar can
- * acknowledge a tap without pretending that an unrelated route is selected.
- */
-export function visualTabKey(committedKey: string | undefined, pendingKey: string | null) {
-  return pendingKey ?? committedKey ?? '';
+/** Highlight a pending destination only while its matching skeleton covers old content. */
+export function selectedTabKey(committedKey: string | undefined, coveredKey?: string | null) {
+  return coveredKey ?? committedKey ?? '';
 }
 
-export function reconcilePendingTabKey(committedKey: string | undefined, pendingKey: string | null) {
-  if (!pendingKey || pendingKey === committedKey) return null;
-  return pendingKey;
+/** Repeated taps and prevented tab presses must not add navigation entries. */
+export function shouldNavigateTab(currentIndex: number, targetIndex: number, prevented: boolean) {
+  return currentIndex !== targetIndex && !prevented;
+}
+
+/** An earlier navigation commit must not uncover a later pressed destination. */
+export function reconcileCoveredTab<T extends { key: string }>(committedKey: string | undefined, pending: T | null): T | null {
+  return pending?.key === committedKey ? null : pending;
 }

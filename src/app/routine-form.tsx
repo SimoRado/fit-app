@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
+import { showAppDialog } from '../ui/appDialogState';
 import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
@@ -67,7 +68,7 @@ export default function RoutineForm() {
     let active = true;
     repo.routineDraft(profile.id, id).then(loadedDraft => {
       if (!active) return;
-      if (!loadedDraft) { notify('Routine not found', 'It may have been deleted.'); router.back(); return; }
+      if (!loadedDraft) { showAppDialog({ title: 'Routine not found', message: 'It may have been deleted.', actions: [{ label: 'Continue', onPress: () => router.back() }], dismissible: false }); return; }
       setDraft(loadedDraft); setBaseline(loadedDraft); setLoaded(true);
     }).catch(message);
     return () => { active = false; };
@@ -78,10 +79,10 @@ export default function RoutineForm() {
   const metrics = useMemo(() => new Map(exercises.map(exercise => [exercise.id, exercise.metric])), [exercises]);
   const dirty = loaded && !sameRoutineDraft(draft, baseline);
   usePreventRemove(dirty && !leaving && !discarded, ({ repeat }) => {
-    Alert.alert(localize('Discard changes?', language), localize('Your routine edits have not been saved.', language), [
-      { text: localize('Keep editing', language), style: 'cancel' },
-      { text: localize('Discard', language), style: 'destructive', onPress: () => { setDiscarded(true); repeat(); } },
-    ]);
+    showAppDialog({ title: localize('Discard changes?', language), message: localize('Your routine edits have not been saved.', language), variant: 'destructive', dismissible: false, actions: [
+      { label: localize('Keep editing', language), tone: 'secondary' },
+      { label: localize('Discard', language), tone: 'destructive', onPress: () => { setDiscarded(true); repeat(); } },
+    ] });
   });
 
   function change(update: (current: RoutineDraft) => RoutineDraft) { setDraft(current => update(current)); }
@@ -104,10 +105,10 @@ export default function RoutineForm() {
       return;
     }
     if (draft.exercises.some(item => item.exerciseId === exercise.id)) {
-      Alert.alert(localize('Already in this routine', language), localize('Add this exercise a second time?', language), [
-        { text: localize('Cancel', language), style: 'cancel' },
-        { text: localize('Add again', language), onPress: () => { change(current => addExercise(current, exercise.id, { allowDuplicate: true })); finish(); } },
-      ]);
+      showAppDialog({ title: localize('Already in this routine', language), message: localize('Add this exercise a second time?', language), actions: [
+        { label: localize('Cancel', language), tone: 'secondary' },
+        { label: localize('Add again', language), onPress: () => { change(current => addExercise(current, exercise.id, { allowDuplicate: true })); finish(); } },
+      ] });
       return;
     }
     change(current => addExercise(current, exercise.id));
@@ -146,17 +147,17 @@ export default function RoutineForm() {
     } catch (error) {
       perfMark('routine save failed', startedAt);
       if (isFeatureLimitError(error)) {
-        Alert.alert('Free plan limit reached', 'You can create up to 6 gym routines on Cubyfit Free. Upgrade to Pro for unlimited routines.', [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Upgrade to Pro', onPress: () => router.push('/paywall') },
-        ]);
+        showAppDialog({ title: 'Free plan limit reached', message: 'You can create up to 6 gym routines on Cubyfit Free. Upgrade to Pro for unlimited routines.', actions: [
+          { label: 'Not now', tone: 'secondary' },
+          { label: 'Upgrade to Pro', onPress: () => router.push('/paywall') },
+        ] });
         return;
       }
       // The draft stays exactly as it was; show the real reason and offer a retry.
-      Alert.alert(localize('Routine not saved', language), localize(storageErrorMessage(error), language), [
-        { text: localize('Keep editing', language), style: 'cancel' },
-        { text: localize('Try again', language), onPress: () => { void save(); } },
-      ]);
+      showAppDialog({ title: localize('Routine not saved', language), message: localize(storageErrorMessage(error), language), variant: 'error', actions: [
+        { label: localize('Keep editing', language), tone: 'secondary' },
+        { label: localize('Try again', language), onPress: save },
+      ] });
     }
     finally { savingRef.current = false; setSaving(false); }
   }

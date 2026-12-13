@@ -1,24 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { reconcilePendingTabKey, visualTabKey } from '../src/core/tabSelection';
+import { reconcileCoveredTab, selectedTabKey, shouldNavigateTab } from '../src/core/tabSelection';
 
-describe('immediate tab selection state', () => {
-  it('acknowledges a pressed destination before navigator state commits', () => {
-    expect(visualTabKey('home', 'nutrition')).toBe('nutrition');
-    expect(reconcilePendingTabKey('home', 'nutrition')).toBe('nutrition');
+describe('committed tab selection', () => {
+  it('keeps the highlighted tab aligned with displayed content during navigation', () => {
+    expect(selectedTabKey('home')).toBe('home');
+    expect(selectedTabKey('home', 'habits')).toBe('habits'); // matching cold-route skeleton is visible
+    expect(selectedTabKey('habits')).toBe('habits');
+    expect(selectedTabKey(undefined)).toBe('');
   });
 
-  it('returns control to the navigator as soon as it commits', () => {
-    expect(reconcilePendingTabKey('nutrition', 'nutrition')).toBeNull();
-    expect(visualTabKey('nutrition', null)).toBe('nutrition');
+  it('uses the latest committed destination after rapid presses', () => {
+    expect(shouldNavigateTab(0, 3, false)).toBe(true);
+    expect(shouldNavigateTab(0, 2, false)).toBe(true);
+    const latest = { key: 'nutrition' };
+    expect(reconcileCoveredTab('habits', latest)).toBe(latest);
+    expect(reconcileCoveredTab('nutrition', latest)).toBeNull();
+    expect(selectedTabKey('nutrition')).toBe('nutrition');
+    expect(selectedTabKey('home', null)).toBe('home'); // warm route keeps real content
   });
 
-  it('keeps the most recent rapid press visible, then returns to the committed route when a transition fails', () => {
-    let pending: string | null = 'nutrition';
-    expect(visualTabKey('home', pending)).toBe('nutrition');
-    pending = 'progress';
-    expect(visualTabKey('home', pending)).toBe('progress');
-    // The timeout/failure path clears intent; it never changes navigation.
-    pending = reconcilePendingTabKey('home', null);
-    expect(visualTabKey('home', pending)).toBe('home');
+  it('does not navigate for a repeated or prevented press', () => {
+    expect(shouldNavigateTab(2, 2, false)).toBe(false);
+    expect(shouldNavigateTab(2, 3, true)).toBe(false);
   });
 });

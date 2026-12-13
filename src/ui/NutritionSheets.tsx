@@ -87,7 +87,7 @@ function Reveal({ open, children }: { open: boolean; children: React.ReactNode }
 const shortUnit: Partial<Record<FoodUnit, string>> = { 'US cup': 'cup', 'US tbsp': 'tbsp', 'US tsp': 'tsp', 'US fl oz': 'fl oz' };
 function UnitChip({ label, selected, onPress, accessibility }: { label: string; selected: boolean; onPress: () => void; accessibility: string }) {
   return <MotionPressable selected={selected} pressScale={0.96} accessibilityRole="button" accessibilityLabel={accessibility} accessibilityState={{ selected }} onPress={onPress}
-    style={{ minHeight: 38, paddingHorizontal: 16, justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: selected ? colors.sun : colors.borderStrong, backgroundColor: selected ? colors.sun : colors.c8 }}>
+    style={{ minHeight: 38, paddingHorizontal: 16, justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: selected ? colors.brightButtonBorder : colors.borderStrong, backgroundColor: selected ? colors.sun : colors.c8 }}>
     <Text style={{ color: selected ? colors.accentInk : colors.text, fontFamily: fonts.bold, fontSize: 12.5 }}>{label}</Text>
   </MotionPressable>;
 }

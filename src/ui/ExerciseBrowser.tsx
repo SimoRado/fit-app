@@ -31,7 +31,7 @@ function Filter({ title, values, value, change }: { title: string; values: strin
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -20 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 20 }}>
       {['All', ...values].map(option => {
         const selected = value === (option === 'All' ? '' : option);
-        return <Pressable key={option} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => change(option === 'All' ? '' : option)} style={{ backgroundColor: selected ? p.g1 : p.c8, borderColor: selected ? p.g1 : p.c8Line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 }}>
+        return <Pressable key={option} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => change(option === 'All' ? '' : option)} style={{ backgroundColor: selected ? p.g1 : p.c8, borderColor: selected ? p.accentButtonBorder : p.c8Line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 }}>
           <Text style={{ color: selected ? p.plInk : p.text, fontFamily: fonts.bold, fontSize: 12, textTransform: 'capitalize' }}>{option}</Text>
         </Pressable>;
       })}
@@ -158,7 +158,7 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
     {(loading && !visibleResults.length) || (catalog.status === 'loading' && !visibleResults.length) ? <ExerciseResultsSkeleton/>
       : failure && !visibleResults.length ? <View style={{ gap: 10, padding: 16, borderRadius: 18, backgroundColor: soft }}>
         <Text accessibilityRole="alert" style={{ color: p.text, fontFamily: fonts.semibold, fontSize: 13 }}>{failure}</Text>
-        <Pressable accessibilityRole="button" onPress={() => { ensureExerciseCatalog().catch(() => undefined).finally(() => setAttempt(value => value + 1)); }} style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: p.g1 }}><Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 12.5 }}>Try again</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { ensureExerciseCatalog().catch(() => undefined).finally(() => setAttempt(value => value + 1)); }} style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: p.g1, borderWidth: 1, borderColor: p.accentButtonBorder }}><Text style={{ color: p.plInk, fontFamily: fonts.bold, fontSize: 12.5 }}>Try again</Text></Pressable>
       </View>
       : null}
     {!loading && !failure && !visibleResults.length && <View style={{ padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.borderStrong }}><Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 13 }}>No exercises found. Try another word or clear the filters.</Text></View>}

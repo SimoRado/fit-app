@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DateField } from '../ui/DateField';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
+import { showAppDialog } from '../ui/appDialogState';
 import { TapPressable as Pressable } from '../ui/MotionPressable';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeOut, FadeOutDown, LinearTransition } from 'react-native-reanimated';
@@ -17,7 +18,7 @@ import { BottomSheet } from '../ui/BottomSheet';
 import { Button, Card, Choices, Field, message, Page, styles, confirm } from '../ui/components';
 import { ProgressBar } from '../ui/visuals';
 import { AddSetRow, SetHeader, SetRow } from '../ui/SetRow';
-import { activeExerciseIndex, formatPreviousSet, previousPerformance, removeAt, restRemaining, workoutTotals } from '../core/routineDraft';
+import { formatPreviousSet, previousPerformance, removeAt, restRemaining, workoutTotals } from '../core/routineDraft';
 import { moveInList } from '../core/gymSchedule';
 import { useReducedMotion } from '../ui/motion';
 import { colors, fonts, brand } from '../ui/theme';
@@ -26,6 +27,30 @@ import { ExerciseBrowser } from '../ui/ExerciseBrowser';
 import { interstitialManager } from '../services/adMob';
 import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt, restoredRestEndsAt } from '../core/restTimer';
 import { consumeWorkoutLaunchIntent } from '../core/workoutLaunchIntent';
+import { LoadError, SkeletonBlock, SkeletonScreen } from '../ui/Skeleton';
+
+function WorkoutOpeningSkeleton() {
+  return <SkeletonScreen label="Opening workout…">
+    <SkeletonBlock height={7} radius={4}/>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+      <SkeletonBlock width={130} height={11} radius={6}/><SkeletonBlock width={72} height={25} radius={13}/>
+    </View>
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      {[0, 1, 2].map(index => <SkeletonBlock key={index} width={undefined} height={74} radius={18} style={{ flex: 1 }}/>) }
+    </View>
+    {[0, 1].map(index => <View key={index} style={{ marginTop: 14, gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <SkeletonBlock width={index ? '48%' : '58%'} height={25} radius={10}/><SkeletonBlock width={34} height={34} radius={17}/>
+      </View>
+      <SkeletonBlock width="42%" height={10} radius={5}/>
+      <View style={{ flexDirection: 'row', gap: 8 }}><SkeletonBlock width={34} height={10}/><SkeletonBlock width={undefined} height={10} style={{ flex: 1 }}/><SkeletonBlock width={54} height={10}/><SkeletonBlock width={54} height={10}/><SkeletonBlock width={38} height={10}/></View>
+      {[0, 1, 2].map(row => <View key={row} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 48 }}>
+        <SkeletonBlock width={34} height={20}/><SkeletonBlock width={undefined} height={12} style={{ flex: 1 }}/><SkeletonBlock width={54} height={42} radius={16}/><SkeletonBlock width={54} height={42} radius={16}/><SkeletonBlock width={38} height={38} radius={19}/>
+      </View>)}
+      <SkeletonBlock height={40} radius={16}/>
+    </View>)}
+  </SkeletonScreen>;
+}
 
 const blankSet = (): DraftSet => ({ id: uid(), reps: '', weight: '', duration: '', note: '', completed: false });
 const emptyDraft = (): WorkoutDraft => ({ original: null, name: '', day: dayKey(), start: localTime(), duration: '', notes: '', completed: false, items: [], sessionStatus: 'draft', elapsedSeconds: 0, runningSinceMs: null, pausedSinceMs: null, pausedSeconds: 0, finishedAtMs: null });
@@ -111,6 +136,9 @@ export default function WorkoutForm() {
   const [draft, setDraft] = useState<WorkoutDraft>(emptyDraft);
   const draftRef = useRef(draft);
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const launchAuthorizedFor = useRef<string | null>(null);
   const readyRef = useRef(false);
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [exercisesReady, setExercisesReady] = useState(false);
@@ -199,12 +227,13 @@ export default function WorkoutForm() {
   // Previous performance: the latest other completed session for each exercise.
   const currentWorkoutId = draft.original?.id ?? null;
   useEffect(() => {
+    if (!ready) return;
     let active = true;
     Promise.all([repo.trainingWorkouts(), repo.workoutExercises(), repo.workoutSets()])
       .then(([workouts, links, sets]) => { if (active) setPrevious(previousPerformance(workouts, links, sets, currentWorkoutId)); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [currentWorkoutId]);
+  }, [currentWorkoutId, ready]);
 
 
 
@@ -214,6 +243,7 @@ export default function WorkoutForm() {
     let active = true;
     readyRef.current = false;
     setReady(false);
+    setLoadError(false);
     restEndsAtRef.current = null;
     setRestEndsAt(null);
     async function initialize() {
@@ -225,28 +255,30 @@ export default function WorkoutForm() {
         loadBundle(bundle);
         return;
       }
-      if (!consumeWorkoutLaunchIntent(launch, ownerId, routine ?? null)) {
+      const launchKey = `${ownerId}:${routine ?? ''}:${launch ?? ''}`;
+      if (launchAuthorizedFor.current !== launchKey && !consumeWorkoutLaunchIntent(launch, ownerId, routine ?? null)) {
         router.replace('/(tabs)/workouts');
         return;
       }
+      launchAuthorizedFor.current = launchKey;
       const result = await repo.beginWorkoutSession(ownerId, routine ?? null);
       if (!active) return;
       if (result.existing) {
         const openId = result.bundle.workout.id;
-        Alert.alert(localize('Workout already in progress', languageRef.current), localize('You already have a workout in progress.', languageRef.current), [
-          { text: localize('Cancel', languageRef.current), style: 'cancel', onPress: () => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)/workouts'); } },
-          { text: localize('Continue Current Workout', languageRef.current), onPress: () => router.replace({ pathname: '/workout-form', params: { session: openId } }) },
-        ], { cancelable: false });
+        showAppDialog({ title: localize('Workout already in progress', languageRef.current), message: localize('You already have a workout in progress.', languageRef.current), icon: 'barbell-outline', dismissible: false, actions: [
+          { label: localize('Cancel', languageRef.current), tone: 'secondary', onPress: () => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)/workouts'); } },
+          { label: localize('Continue Current Workout', languageRef.current), onPress: () => router.replace({ pathname: '/workout-form', params: { session: openId } }) },
+        ] });
         return;
       }
       loadBundle(result.bundle);
       changedRef.current();
     }
-    initialize().catch(error => { if (active) { message(error); if (router.canGoBack()) router.back(); else router.replace('/(tabs)/workouts'); } });
+    initialize().catch(error => { if (active) { message(error); setLoadError(true); } });
     return () => { active = false; };
   // Reopening on every render would restart the active editor; route/account identity owns hydration.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileId, id, routine, session, launch]);
+  }, [profileId, id, routine, session, launch, loadAttempt]);
 
   // The elapsed timer ticks inside <LiveTimer>, so the exercise list does not re-render every second.
 
@@ -263,12 +295,12 @@ export default function WorkoutForm() {
   /** Picker selection: accidental duplicates are confirmed explicitly instead of added silently. */
   function pickExercise(exercise: Exercise, close: (after?: () => void) => void) {
     const duplicate = draftRef.current.items.some((item, index) => index !== editingExercise && item.exerciseId === exercise.id);
-    if (duplicate && editingExercise !== null) { Alert.alert(localize('Already in this workout', languageRef.current), localize('Choose a different exercise to replace it with.', languageRef.current)); return; }
+    if (duplicate && editingExercise !== null) { showAppDialog({ title: localize('Already in this workout', languageRef.current), message: localize('Choose a different exercise to replace it with.', languageRef.current) }); return; }
     if (duplicate) {
-      Alert.alert(localize('Already in this workout', languageRef.current), localize('Add this exercise a second time?', languageRef.current), [
-        { text: localize('Cancel', languageRef.current), style: 'cancel' },
-        { text: localize('Add again', languageRef.current), onPress: () => { chooseExercise(exercise); close(); } },
-      ]);
+      showAppDialog({ title: localize('Already in this workout', languageRef.current), message: localize('Add this exercise a second time?', languageRef.current), actions: [
+        { label: localize('Cancel', languageRef.current), tone: 'secondary' },
+        { label: localize('Add again', languageRef.current), onPress: () => { chooseExercise(exercise); close(); } },
+      ] });
       return;
     }
     chooseExercise(exercise); close();
@@ -434,22 +466,21 @@ export default function WorkoutForm() {
   const currentDraft = draftRef.current;
   // One derivation feeds the summary, the progress bar and every exercise block.
   const totals = workoutTotals(draft.items);
-  const activeExercise = activeExerciseIndex(draft.items);
   const live = draft.sessionStatus === 'running' || draft.sessionStatus === 'paused';
   const menuItem = exerciseMenu !== null ? draft.items[exerciseMenu] : undefined;
   const nameOf = (exerciseId: string) => exercises.find(row => row.id === exerciseId)?.name ?? 'Exercise';
 
   return <Page title={live ? '' : draft.original?.completed ? 'Edit workout' : 'Log workout'}
-    headerContent={live ? <LiveTimer timer={timerState(draft)}/> : undefined}
-    headerAction={live && ready ? <Pressable accessibilityRole="button" accessibilityLabel="Finish workout" onPress={() => setFinishing(true)} style={({ pressed }) => ({ minWidth: 72, minHeight: 36, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.g2 === brand.ink ? brand.ink : colors.g1, transform: [{ scale: pressed ? 0.95 : 1 }] })}><Text style={{ color: colors.g2 === brand.ink ? '#FFFFFF' : colors.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Finish</Text></Pressable> : undefined}
+    headerContent={live ? <LiveTimer timer={timerState(draft)}/> : !ready && !loadError ? <SkeletonBlock width={92} height={24} radius={10}/> : undefined}
+    headerAction={live && ready ? <Pressable accessibilityRole="button" accessibilityLabel="Finish workout" onPress={() => setFinishing(true)} style={({ pressed }) => ({ minWidth: 72, minHeight: 36, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.g2 === brand.ink ? brand.ink : colors.g1, transform: [{ scale: pressed ? 0.95 : 1 }] })}><Text style={{ color: colors.g2 === brand.ink ? '#FFFFFF' : colors.plInk, fontFamily: fonts.bold, fontSize: 13 }}>Finish</Text></Pressable> : !ready && !loadError ? <SkeletonBlock width={72} height={36} radius={18}/> : undefined}
     // Rest timer docked directly above "+ Exercise" / "Complete": visible at every scroll position.
     // `restEndsAt` stays the single source of truth; the slot only decides where it is drawn.
     footerAccessory={ready && live ? restEndsAt !== null ? <RestTimer endsAt={restEndsAt} onAdjust={delta => { const value = restEndsAtRef.current; if (value !== null) persistRestDeadline(adjustRestEndsAt(value, delta, currentTimestamp())); }} onSkip={() => persistRestDeadline(null)}/> : null : undefined}
     footer={ready ? <>
       <View style={{ flex: 1 }}><Button title="+ Exercise" kind="ghost" disabled={!exercisesReady} onPress={() => { setEditingExercise(null); setPicker(true); }}/></View>
       <View style={{ flex: 1.3 }}><Button title={live ? '✓  Complete' : saving ? 'Saving…' : 'Save workout'} disabled={saving} onPress={() => setFinishing(true)}/></View>
-    </> : undefined}>
-    {!ready ? <Card><Text style={styles.muted}>Opening workout…</Text></Card> : <>
+    </> : !loadError ? <View pointerEvents="none" style={{ flexDirection: 'row', gap: 10, flex: 1 }}><SkeletonBlock width={undefined} height={50} radius={25} style={{ flex: 1 }}/><SkeletonBlock width={undefined} height={50} radius={25} style={{ flex: 1.3 }}/></View> : undefined}>
+    {!ready ? loadError ? <LoadError text="Could not open this workout." onRetry={() => setLoadAttempt(value => value + 1)}/> : <WorkoutOpeningSkeleton/> : <>
       {/* `.wprog` + routine name + pause control */}
       <ProgressBar value={totals.totalSets ? totals.doneSets / totals.totalSets : 0}/>
       {live && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -461,17 +492,15 @@ export default function WorkoutForm() {
       </View>}
       <StatTrio items={[{ label: 'Sets', value: `${totals.doneSets}/${totals.totalSets}` }, { label: 'Volume', value: `${Math.round(totals.volume).toLocaleString()} kg` }, { label: 'Exercises', value: String(totals.exercises) }]}/>
 
-      {/* Exercise blocks (prototype `.exb`): flat, upcoming blocks dimmed. */}
+      {/* Exercise blocks remain available in routine order, regardless of completion order. */}
       {draft.items.map((item, i) => {
         const exercise = exercises.find(row => row.id === item.exerciseId);
         const metric = exercise?.metric ?? 'weight_reps';
         const name = exercise?.name ?? 'Exercise';
         const doneInExercise = item.sets.filter(set => set.completed).length;
-        const finished = item.sets.length > 0 && doneInExercise === item.sets.length;
-        const upcoming = live && activeExercise >= 0 && i > activeExercise;
         const previousSets = previous.get(item.exerciseId);
         return <Animated.View key={item.id} entering={reduced ? undefined : FadeInDown.duration(260)} exiting={reduced ? undefined : FadeOut.duration(160)} layout={reduced ? undefined : LinearTransition.duration(240)} style={{ marginTop: 14 }}>
-          <View style={{ opacity: live && (finished || upcoming) ? 0.55 : 1 }}>
+          <View>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 26, lineHeight: 28, letterSpacing: -0.8, includeFontPadding: false }}>{name}</Text>

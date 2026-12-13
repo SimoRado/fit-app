@@ -72,7 +72,7 @@ export function CircleButton({ icon, onPress, label, tone = 'plain', size = 36, 
   const accent = tone === 'accent';
   const light = p.light;
   return <MotionPressable pressScale={0.88} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} hitSlop={6} onPress={onPress}
-    style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1, backgroundColor: accent ? undefined : p.c8, borderWidth: !accent && !light ? 1 : 0, borderColor: p.borderStrong, ...(accent ? candyStyle(p) : light ? { boxShadow: '0px 2px 10px rgba(42,9,80,0.12)' } : {}) }}>
+    style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1, backgroundColor: accent ? undefined : p.c8, borderWidth: accent || !light ? 1 : 0, borderColor: accent ? p.accentButtonBorder : p.borderStrong, ...(accent ? candyStyle(p) : light ? { boxShadow: '0px 2px 10px rgba(42,9,80,0.12)' } : {}) }}>
     <Ionicons name={icon} size={size * 0.5} color={accent ? p.candyInk : p.text}/>
   </MotionPressable>;
 }
@@ -141,7 +141,7 @@ export function DayPills({ days, selected, onSelect }: { days: DayPill[]; select
       const on = day.key === selected;
       return <MotionPressable key={day.key} selected={on} pressScale={0.92} accessibilityRole="tab" accessibilityLabel={day.accessibilityLabel} accessibilityState={{ selected: on, disabled: !!day.disabled }} disabled={day.disabled} onPress={() => onSelect(day.key)}
         style={{ flex: 1, minWidth: 0, minHeight: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: on ? undefined : p.c8, opacity: day.disabled ? 0.4 : 1,
-          ...(on ? { backgroundImage: linearGradient(p.pillAngle, p.pill), boxShadow: p.style === 'lotus' ? `0px 8px 20px -6px ${p.candyGlow}` : `0px 5px 10px ${p.plGlow}` } : light ? { boxShadow: '0px 1px 2px rgba(73,16,139,0.04), 0px 6px 14px -8px rgba(73,16,139,0.16)' } : { borderWidth: 1, borderColor: p.c8Line }),
+          ...(on ? { borderWidth: 1, borderColor: p.accentButtonBorder, backgroundImage: linearGradient(p.pillAngle, p.pill), boxShadow: p.style === 'lotus' ? `0px 8px 20px -6px ${p.candyGlow}` : `0px 5px 10px ${p.plGlow}` } : light ? { boxShadow: '0px 1px 2px rgba(73,16,139,0.04), 0px 6px 14px -8px rgba(73,16,139,0.16)' } : { borderWidth: 1, borderColor: p.c8Line }),
           ...(!on && day.today ? { borderWidth: 1.5, borderColor: p.accent } : {}) }}>
         <Text style={{ color: on ? p.candyInk : day.today ? p.accent : p.text, fontFamily: fonts.displayHeavy, fontSize: 15, lineHeight: 18 }}>{day.number}</Text>
         <Text numberOfLines={1} style={{ color: on ? p.candyInk : p.muted, opacity: on ? 0.9 : 1, fontFamily: fonts.semibold, fontSize: 10.5 }}>{day.label}</Text>
@@ -354,7 +354,7 @@ export function ActionItem({ icon, label, detail, onPress, tone, emphasis, disab
   const glyph = primary ? p.plInk : tone === 'ok' || tone === 'ed' ? brand.ink : tone === 'del' ? p.plInk : tone === 'danger' ? p.dangerText : p.text;
   const ink = primary ? p.plInk : tone === 'danger' ? p.danger : p.text;
   return <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={detail} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 60, borderRadius: 16, backgroundColor: primary ? p.g1 : isLight(p) ? p.soft1 : p.card2, opacity: disabled ? 0.45 : 1, ...(primary ? { boxShadow: `0px 8px 20px -8px ${p.plGlow}` } : null) }}>
+    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 60, borderRadius: 16, backgroundColor: primary ? p.g1 : isLight(p) ? p.soft1 : p.card2, opacity: disabled ? 0.45 : 1, ...(primary ? { borderWidth: 1, borderColor: p.accentButtonBorder, boxShadow: `0px 8px 20px -8px ${p.plGlow}` } : null) }}>
     <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tile }}><Ionicons name={icon} size={18} color={glyph}/></View>
     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
       <Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 15 }}>{label}</Text>

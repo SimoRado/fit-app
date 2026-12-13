@@ -37,6 +37,7 @@ import { invalidateWidgetAccount, retryFailedWidgetCleanup } from '../widgets/pu
 import { MonitoringRouterBridge } from '../ui/MonitoringRouterBridge';
 import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
 import { Text as LocalizedText } from '../ui/LocalizedText';
+import { AppDialogHost } from '../ui/AppDialog';
 
 function RenderError({ retry }: { error: Error; retry: () => Promise<void> }) {
   const { palette } = useVoltTheme();
@@ -312,6 +313,6 @@ function ConfigurationError({ error }: { error: Error }) {
 export default function Root() {
   if (configError || !convex) return <ConfigurationError error={configError ?? new Error('Invalid Cubyfit configuration')}/>;
   return <SafeAreaProvider><MonitoringRouterBridge/><VoltThemeProvider><AppFonts><MotionProvider><ClerkProvider publishableKey={publishableKey!} tokenCache={tokenCache}>
-    <ConvexProviderWithClerk client={convex} useAuth={useAuth}><SubscriptionProvider><Navigator/></SubscriptionProvider></ConvexProviderWithClerk>
+    <ConvexProviderWithClerk client={convex} useAuth={useAuth}><SubscriptionProvider><Navigator/><AppDialogHost/></SubscriptionProvider></ConvexProviderWithClerk>
   </ClerkProvider></MotionProvider></AppFonts></VoltThemeProvider></SafeAreaProvider>;
 }

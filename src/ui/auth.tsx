@@ -108,6 +108,7 @@ export function EmailAuthButton({ title, onPress }: { title: string; onPress: ()
   return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
     style={({ pressed }) => ({ minHeight: 56, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, boxShadow: '0px 10px 22px -8px ' + colors.candyGlow, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 999 }, candyStyle(colors, 'none')]}/>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 999, borderWidth: 1, borderColor: colors.accentButtonBorder }]}/>
     <Ionicons name="mail-outline" size={19} color={colors.candyInk}/>
     <Text style={{ color: colors.candyInk, fontFamily: fonts.bold, fontSize: 15.5 }}>{title}</Text>
   </Pressable>;

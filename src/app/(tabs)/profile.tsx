@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
+import { showAppDialog } from '../../ui/appDialogState';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@clerk/expo';
@@ -98,10 +99,10 @@ export default function ProfileScreen() {
   const initial = profile?.name?.trim().slice(0, 1).toLocaleUpperCase() || 'C';
 
   function confirmSignOut() {
-    Alert.alert(localize('Sign out?', language), localize('Your data stays saved on this device for this account. Sign in again to pick up where you left off.', language), [
-      { text: localize('Cancel', language), style: 'cancel' },
-      { text: localize('Sign out', language), style: 'destructive', onPress: () => { void doSignOut(); } },
-    ]);
+    showAppDialog({ title: localize('Sign out?', language), message: localize('Your data stays saved on this device for this account. Sign in again to pick up where you left off.', language), variant: 'warning', dismissible: false, actions: [
+      { label: localize('Cancel', language), tone: 'secondary' },
+      { label: localize('Sign out', language), tone: 'destructive', onPress: doSignOut },
+    ] });
   }
   async function doSignOut() {
     if (signingOut) return;
