@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { keyboardOverlap, revealScrollDelta } from '../src/core/keyboardLayout';
-import { TAB_BAR_MAX_WIDTH, TAB_MIN_TOUCH, estimateLabelWidth, tabBarLayout } from '../src/core/tabBarLayout';
+import { TAB_BAR_BOTTOM_GAP, TAB_BAR_MAX_HEIGHT, TAB_BAR_MAX_WIDTH, TAB_BAR_MIN_HEIGHT, TAB_BAR_SCROLL_CLEARANCE, TAB_MIN_TOUCH, estimateLabelWidth, tabBarLayout } from '../src/core/tabBarLayout';
 import { REST_OVER_HOLD_MS } from '../src/core/restTimer';
 import { motivationScreenOptions } from '../src/ui/screenOptions';
 
@@ -50,9 +50,9 @@ describe('conditional keyboard avoidance', () => {
 
   it('age onboarding keeps its validation, format and 18+ rule untouched', () => {
     const onboarding = read('src/app/onboarding.tsx');
-    expect(onboarding).toContain("if (birthStatus !== 'adult') return;");
-    expect(onboarding).toContain('/^\\d{4}-\\d{2}-\\d{2}$/.test(birth)');
-    expect(onboarding).toContain('<Page key={step} title="" footer={footer}>');
+    expect(onboarding).toContain("const adult = birthEligibility(birthIso, today, ageOnDay) === 'adult';");
+    expect(onboarding).toContain('const answered = [body !== null, adult,');
+    expect(onboarding).toContain('validateProfileValues({ name, birth_date: birthIso,');
   });
 });
 
@@ -97,22 +97,21 @@ describe('social sign-in buttons', () => {
 describe('responsive floating tab bar', () => {
   for (const width of WIDTHS) {
     for (const [language, labels] of Object.entries(LABELS)) {
-      it(`${width} pt · ${language}: centred, never edge-to-edge, widths add up, touch targets kept`, () => {
+      it(`${width} pt · ${language}: centred, never edge-to-edge, equal tabs, touch targets kept`, () => {
         const layout = tabBarLayout(width, labels);
         const margin = (width - layout.width) / 2;
         expect(margin).toBeGreaterThanOrEqual(8);
         expect(margin).toBeLessThanOrEqual(16);
         expect(layout.left).toBe(Math.round(margin));
-        expect(layout.height).toBeGreaterThanOrEqual(54);
-        expect(layout.height).toBeLessThanOrEqual(60);
-        expect(layout.radius).toBe(layout.height / 2);
-        expect(layout.inactiveWidth).toBeGreaterThanOrEqual(TAB_MIN_TOUCH);
-        const inner = layout.width - layout.padding * 2 - 2 - layout.gap * 4;
-        expect(layout.activeWidth + layout.inactiveWidth * 4).toBeCloseTo(inner, 5);
-        // A clear pill, sized for its label rather than a fixed 2.7× (the long French
-        // "Entraînements" may take more, but never below the inactive touch-target floor above).
-        expect(layout.activeWidth / layout.inactiveWidth).toBeGreaterThan(1.6);
-        if (language !== 'fr') expect(layout.activeWidth / layout.inactiveWidth).toBeLessThan(2.7);
+        expect(layout.height).toBeGreaterThanOrEqual(TAB_BAR_MIN_HEIGHT);
+        expect(layout.height).toBeLessThanOrEqual(TAB_BAR_MAX_HEIGHT);
+        expect(layout.radius).toBeLessThanOrEqual(layout.height / 2);
+        expect(layout.tabWidth).toBeGreaterThanOrEqual(TAB_MIN_TOUCH);
+        const inner = layout.width - layout.padding * 2 - 2;
+        expect(layout.tabWidth * labels.length).toBeCloseTo(inner, 5);
+        // One shared label size: readable floor, and the reference size when the language allows it.
+        expect(layout.fontSize).toBeGreaterThanOrEqual(9);
+        expect(layout.fontSize).toBeLessThanOrEqual(11.5);
       });
     }
   }
@@ -124,8 +123,15 @@ describe('responsive floating tab bar', () => {
   it('gives English labels their full width from 375 pt up, and caps the bar on tablets', () => {
     for (const width of [375, 390, 414, 430, 440]) {
       const layout = tabBarLayout(width, LABELS.en);
-      expect(layout.labelMaxWidth).toBeGreaterThanOrEqual(Math.max(...LABELS.en.map(label => estimateLabelWidth(label, layout.fontSize))));
+      expect(layout.fontSize).toBe(11.5);
+      // Realistic bold advance (0.56 em): every English label fits its tab at full size.
+      expect(layout.labelMaxWidth).toBeGreaterThanOrEqual(Math.max(...LABELS.en.map(label => Array.from(label).length * layout.fontSize * 0.56)));
     }
+    // The generous estimator is still exported for callers that want a safety margin.
+    expect(estimateLabelWidth('Home', 10)).toBeGreaterThan(0);
+    // Tab pages keep their last card clear of the tallest bar.
+    expect(TAB_BAR_SCROLL_CLEARANCE).toBeGreaterThanOrEqual(TAB_BAR_BOTTOM_GAP + TAB_BAR_MAX_HEIGHT + 20);
+    expect(read('src/ui/components.tsx')).toContain('(tabRoute ? TAB_BAR_SCROLL_CLEARANCE : footer ? 104 : 42)');
     const tablet = tabBarLayout(1024, LABELS.en);
     expect(tablet.width).toBe(TAB_BAR_MAX_WIDTH);
     expect(tablet.left).toBe((1024 - TAB_BAR_MAX_WIDTH) / 2);
@@ -134,7 +140,8 @@ describe('responsive floating tab bar', () => {
   it('the bar reads its geometry from tabBarLayout and selects the committed route', () => {
     const tabs = read('src/app/(tabs)/_layout.tsx');
     expect(tabs).toContain('const layout = useMemo(() => tabBarLayout(width, labels), [width, labels]);');
-    expect(tabs).toContain('interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [inactiveWidth, activeWidth])');
+    expect(tabs).toContain('style={[{ width: tabWidth, height: \'100%\' }, tabStyle]}');
+    expect(tabs).toContain('bottom: TAB_BAR_BOTTOM_GAP + insets.bottom');
     expect(tabs).not.toContain('width * 2.7');
     expect(tabs).toContain('selectedTabKey(committedKey, covered?.key) === route.key');
     expect(tabs).not.toContain('setPendingKey');

@@ -1,11 +1,13 @@
 import type * as SQLite from 'expo-sqlite';
 import version from './catalog/version.json';
+import { exercisePresentationSql } from './exercisePresentation';
 
 type CatalogRow = {
   source_id: string; name: string; category: string; body_part: string;
   equipment: string; muscle_group: string; target_muscle: string;
   secondary_muscles: string[]; instructions: Record<string, string>;
   instruction_steps: Record<string, string[]>;
+  metric?: 'weight_reps' | 'reps' | 'duration';
 };
 
 export type ExerciseDetail = {
@@ -23,35 +25,37 @@ const equipmentAliases: Record<string, string> = {
   'body weight': 'bodyweight', 'resistance band': 'band',
   'ez barbell': 'ez bar',
 };
-export const normalizeExerciseText = (value: string) => value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+export const normalizeExerciseText = (value: string) => value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 export const normalizeMuscle = (value: string) => muscleAliases[normalizeExerciseText(value)] ?? normalizeExerciseText(value);
 export const normalizeEquipment = (value: string) => equipmentAliases[normalizeExerciseText(value)] ?? normalizeExerciseText(value);
 
 const seedNames = new Map<string, string>([['pull up', 'pullup']]);
-export const catalogVersion = version.sha256;
+export const catalogVersion = `${version.sha256}:editorial-1`;
 export const fitExerciseId = (sourceId: string, name: string) => seedNames.get(normalizeExerciseText(name)) ?? `catalog:${sourceId}`;
 export const searchText = (row: CatalogRow) => [row.name, row.category, row.body_part, row.equipment, normalizeEquipment(row.equipment), row.muscle_group, normalizeMuscle(row.muscle_group), row.target_muscle, ...row.secondary_muscles].map(normalizeExerciseText).join(' ');
 
 export function exerciseSearchStatement(search: string, muscle = '', equipment = '', category = '', limit = 60, warmStartIds?: readonly string[]) {
   const term = normalizeExerciseText(search);
   const tokens = term.split(' ').filter(Boolean).slice(0, 8);
-  const clauses = tokens.map(() => 'instr(COALESCE(c.search_text, lower(e.name)), ?) > 0');
+  const searchable = "COALESCE(c.search_text, lower(e.name)) || ' ' || COALESCE(p.display_name, '') || ' ' || COALESCE(p.aliases, '')";
+  const clauses = tokens.map(() => `instr(${searchable}, ?) > 0`);
   const searchClause = clauses.length ? clauses.join(' AND ') : '1=1';
   const warmStartClause = warmStartIds?.length ? `AND (e.custom=1 OR e.id IN (${warmStartIds.map(() => '?').join(',')}))` : '';
   return {
-    sql: `SELECT e.*, c.muscle_group, c.equipment, c.category FROM exercises e LEFT JOIN exercise_catalog c ON c.exercise_id=e.id
+    sql: `${exercisePresentationSql} SELECT e.*, c.muscle_group, c.equipment, c.category FROM exercises e LEFT JOIN exercise_catalog c ON c.exercise_id=e.id LEFT JOIN presentation p ON p.id=e.id
       WHERE (${searchClause})
       ${warmStartClause}
       AND (?='' OR c.muscle_group_key=?) AND (?='' OR c.equipment_key=?) AND (?='' OR c.category=?)
-      ORDER BY CASE
-        WHEN lower(e.name)=? THEN 0
-        WHEN lower(e.name) LIKE ? THEN 1
-        WHEN COALESCE(c.search_text, lower(e.name)) LIKE ? THEN 2
-        WHEN instr(' ' || COALESCE(c.search_text, lower(e.name)), ' ' || ?) > 0 THEN 3
+      ORDER BY CASE WHEN ?='' THEN 0
+        WHEN p.display_name=? OR lower(e.name)=? THEN 0
+        WHEN p.display_name LIKE ? OR lower(e.name) LIKE ? THEN 1
+        WHEN p.aliases LIKE ? THEN 2
+        WHEN instr(' ' || COALESCE(p.display_name, lower(e.name)), ' ' || ?) > 0 THEN 3
         ELSE 4 END,
-        e.custom DESC, lower(e.name), e.name LIMIT ?`,
+        CASE WHEN ?='' THEN COALESCE(p.priority, 10000) ELSE 0 END,
+        e.custom DESC, lower(e.name), e.id LIMIT ?`,
     args: [...tokens, ...(warmStartIds ?? []), muscle, muscle, equipment, equipment, category, category,
-      term, `${term}%`, `${term}%`, term, limit],
+      term, term, term, `${term}%`, `${term}%`, `%${term}%`, term, term, limit],
   };
 }
 
@@ -71,7 +75,10 @@ const catalogColumns = 'exercise_id,source_id,category,body_part,equipment,equip
 export async function importExerciseCatalog(database: SQLite.SQLiteDatabase) {
   const prior = await database.getFirstAsync<{ version: string }>('SELECT version FROM exercise_catalog_imports WHERE source=?', 'hasaneyldrm/exercises-dataset');
   if (prior?.version === catalogVersion) return;
-  const catalog = (await import('./catalog/exercises.json')).default as CatalogRow[];
+  const [{ default: bundled }, { editorialExercises, editorialMuscleCorrections }] = await Promise.all([
+    import('./catalog/exercises.json'), import('./editorialExercises'),
+  ]);
+  const catalog: CatalogRow[] = [...(bundled as CatalogRow[]), ...editorialExercises];
   const aliases = (await import('./catalog/source-aliases.json')).default as { source_id: string; canonical_source_id: string }[];
   for (let start = 0; start < catalog.length; start += CATALOG_IMPORT_BATCH) {
     const batch = catalog.slice(start, start + CATALOG_IMPORT_BATCH);
@@ -80,8 +87,9 @@ export async function importExerciseCatalog(database: SQLite.SQLiteDatabase) {
     const sourceValues: string[] = [];
     for (const row of batch) {
       const id = fitExerciseId(row.source_id, row.name);
-      exerciseValues.push(id, row.name, 'weight_reps');
-      catalogValues.push(id, row.source_id, row.category, row.body_part, row.equipment, normalizeEquipment(row.equipment), row.muscle_group, normalizeMuscle(row.muscle_group), row.target_muscle,
+      exerciseValues.push(id, row.name, row.metric ?? 'weight_reps');
+      const muscle = editorialMuscleCorrections[row.source_id] ?? row.muscle_group;
+      catalogValues.push(id, row.source_id, row.category, row.body_part, row.equipment, normalizeEquipment(row.equipment), muscle, normalizeMuscle(muscle), row.target_muscle,
         JSON.stringify(row.secondary_muscles), JSON.stringify(pickLanguages(row.instructions)), JSON.stringify(pickLanguages(row.instruction_steps)), searchText(row));
       sourceValues.push(row.source_id, id);
     }

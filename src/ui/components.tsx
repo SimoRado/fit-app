@@ -15,6 +15,7 @@ import { useKeyboardAvoidance } from './useKeyboardAvoidance';
 import { showAppDialog } from './appDialogState';
 import Reanimated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { takeTabTransition } from '../core/tabTransition';
+import { TAB_BAR_SCROLL_CLEARANCE } from '../core/tabBarLayout';
 import { useReducedMotion } from './motion';
 
 export const styles = {
@@ -108,7 +109,7 @@ export function Page({ title, children, headerAction, eyebrow, headerContent, fo
   const onScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }), [scrollY]);
   const scrimOpacity = useMemo(() => scrollY.interpolate({ inputRange: [0, Math.max(8, insets.top)], outputRange: [0, 0.94], extrapolate: 'clamp' }), [scrollY, insets.top]);
   // Transparent so the fixed graffiti layer shows through, like the prototype's `.screen` over `.viewport::before`.
-  const pageContent = <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} style={[styles.page, { backgroundColor: 'transparent' }]} contentContainerStyle={[styles.content, { paddingHorizontal: spacing.screen, paddingTop: insets.top + 4, paddingBottom: Math.max(Math.max(insets.bottom, 16) + (tabRoute ? 96 : footer ? 104 : 42), footer ? footerSpace + 20 : 0), direction: language === 'ar' ? 'rtl' : 'ltr' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+  const pageContent = <Animated.ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} style={[styles.page, { backgroundColor: 'transparent' }]} contentContainerStyle={[styles.content, { paddingHorizontal: spacing.screen, paddingTop: insets.top + 4, paddingBottom: Math.max(Math.max(insets.bottom, 16) + (tabRoute ? TAB_BAR_SCROLL_CLEARANCE : footer ? 104 : 42), footer ? footerSpace + 20 : 0), direction: language === 'ar' ? 'rtl' : 'ltr' }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         {(!!title || showBack || headerAction || headerContent) && header}
         {children}
         {keyboard.inset > 0 && <View pointerEvents="none" style={{ height: keyboard.inset }}/>}

@@ -15,7 +15,9 @@ describe('onboarding starting point', () => {
     expect(startingPointComplete({ ...base, sex: null })).toBe(false);
     expect(startingPointComplete({ ...base, target: '' })).toBe(false);
     expect(startingPointIssue(base)).toBeNull();
-    expect(read('src/app/onboarding.tsx')).toContain('useState<Sex | null>(null)');
+    // The redesigned flow: nothing preselected; "Prefer not to say" stores no sex value.
+    expect(read('src/app/onboarding.tsx')).toContain('useState<BodyChoice | null>(null)');
+    expect(read('src/app/onboarding.tsx')).toContain('const sex = bodySex(body);\n      if (sex) await repo.setPreference(prefKeys.sex, sex);');
   });
   it('rejects zero, negative, non-numeric and out-of-range targets', () => {
     for (const target of ['0', '-5', 'abc', '19', '501']) expect(startingPointIssue({ ...base, target })).toBe('Target weight must be 20–500 kg.');
@@ -26,11 +28,11 @@ describe('onboarding starting point', () => {
   it('keeps existing profiles without a target valid', () => {
     expect(validateProfileValues({ name: 'A', birth_date: '1990-01-01', height_cm: 170, start_weight: 70, target_weight: null }, '2026-11-27').target_weight).toBeNull();
   });
-  it('labels the field as required and blocks Continue until complete', () => {
+  it('leaves the target weight to Profile and blocks Continue until each question is answered', () => {
     const onboarding = read('src/app/onboarding.tsx');
-    expect(onboarding).toContain('<Field label="Target weight (kg)"');
-    expect(onboarding).not.toContain('Target weight (kg, optional)');
-    expect(onboarding).toContain('busy || ageBlocked || startingBlocked');
+    // The approved flow has no target-weight question; new profiles start with none (valid, editable in Profile).
+    expect(onboarding).toContain('target_weight: null');
+    expect(onboarding).toContain('continueDisabled={!answered}');
     expect(onboarding).toContain('await repo.setPreference(prefKeys.sex, sex);');
   });
 });
@@ -63,10 +65,14 @@ describe('workouts and loading polish', () => {
   });
   it('uses the soft theme surface for the Rest Day banner and the done Habits icon', () => {
     expect(workouts).toContain("borderRadius: 22, backgroundColor: p.soft1 }}>\n      <IconBox icon=\"moon-outline\" size={42} radius={14} color={p.text}/>");
-    expect(read('src/app/(tabs)/index.tsx')).toContain('background={done ? (p.light ? p.paleBlue : p.soft1)');
+    // Home: a completed habit shows a soft-surface check (not a button) beside its row.
+    expect(read('src/app/(tabs)/index.tsx')).toContain("backgroundColor: p.soft1 }}><Ionicons name=\"checkmark\"");
   });
-  it('spaces the selected tab label from its icon', () => {
-    expect(read('src/app/(tabs)/_layout.tsx')).toContain('marginStart: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 7])');
+  it('stacks every tab label under its icon and marks the active tab with a dot', () => {
+    const tabs = read('src/app/(tabs)/_layout.tsx');
+    expect(tabs).toContain("alignItems: 'center', justifyContent: 'center', gap: 3");
+    expect(tabs).toContain('backgroundColor: dotColor');
+    expect(tabs).not.toContain('marginStart: interpolate(');
   });
   it('opens the exercise picker at a stable height in both editors', () => {
     expect(read('src/app/routine-form.tsx')).toContain('<BottomSheet stableHeight="88%"');

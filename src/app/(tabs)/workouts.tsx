@@ -32,6 +32,7 @@ import { issueWorkoutLaunchIntent } from '../../core/workoutLaunchIntent';
 import { CalendarButtons, MonthCalendarSheet, YearCalendarSheet, useCalendarMonth } from '../../ui/ProgressCalendar';
 import { dayLabel, type CalendarCell, type MiniCell } from '../../ui/HistoryCalendar';
 import { localize } from '../../core/i18n';
+import { exerciseDisplayName } from '../../data/exercisePresentation';
 
 /** Workout day → shared calendar tile: done = full colour, rest = light + moon, planned = dumbbell, otherwise neutral. */
 function workoutCell(status: WorkoutDay, today: string, locale: string): CalendarCell {
@@ -269,7 +270,7 @@ export default function Workouts() {
 
     <BottomSheet visible={!!routineDetails} title={routineDetails?.name ?? 'Routine details'} onClose={() => setRoutineDetails(null)}>{close => routineDetails && <View style={{ gap: 10 }}>
       <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12.5 }}>{linksOf(routineDetails.id).length} exercises · {setCountOf(routineDetails.id)} sets</Text>
-      {linksOf(routineDetails.id).length ? <View style={{ gap: 8 }}>{linksOf(routineDetails.id).map((link, index) => <ExerciseRow key={link.id} index={index} number={index + 1} name={exerciseName.get(link.exercise_id)?.name ?? 'Exercise'} metric={exerciseName.get(link.exercise_id)?.metric} sets={plannedSets(routineDetails.id)[index]}/>)}</View>
+      {linksOf(routineDetails.id).length ? <View style={{ gap: 8 }}>{linksOf(routineDetails.id).map((link, index) => <ExerciseRow key={link.id} index={index} number={index + 1} name={exerciseName.has(link.exercise_id) ? exerciseDisplayName(exerciseName.get(link.exercise_id)!, language) : 'Exercise'} metric={exerciseName.get(link.exercise_id)?.metric} sets={plannedSets(routineDetails.id)[index]}/>)}</View>
         : <EmptyAction text="This routine has no exercises yet. Add some." onPress={() => close(() => router.push({ pathname: '/routine-form', params: { id: routineDetails.id } }))}/>}
       {/* Same start path as the Today card and the routine menu (the workout form keeps its in-progress guard). */}
       {linksOf(routineDetails.id).length > 0 && <Button title="Start workout" onPress={() => close(() => startRoutine(routineDetails))}/>}

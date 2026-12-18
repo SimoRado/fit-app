@@ -56,7 +56,7 @@ describe('legal acknowledgment and onboarding gates', () => {
     const onboarding = read('src/app/onboarding.tsx');
     expect(onboarding).toContain('acceptEligibility');
     expect(onboarding).toContain('termsVersion: TERMS_VERSION');
-    expect(onboarding).toContain('birthEligibility(birth, dayKey(), ageOnDay)');
+    expect(onboarding).toContain('birthEligibility(birthIso, today, ageOnDay)');
   });
   it('blocks Let’s Begin until the legal box is checked and while saving', () => {
     expect(canBeginProfile(false, false)).toBe(false);
@@ -118,10 +118,14 @@ describe('under-18 birthday gate on onboarding step 1', () => {
   });
   it('shows the warning, disables Continue, and never calls the eligibility endpoints before the final step', () => {
     const source = read('src/app/onboarding.tsx');
-    expect(source).toContain('You must be at least 18 years old to continue.');
-    expect(source).toContain('busy || ageBlocked');
+    expect(read('src/ui/onboarding/steps.tsx')).toContain('You must be at least 18 years old to continue.');
+    expect(source).toContain('continueDisabled={!answered}');
     expect(source).not.toContain('eligibility.reject');
-    const beforeSave = source.slice(0, source.indexOf('async function save()'));
+    // Eligibility and profile creation only run in the final setup action.
+    const beforeSave = source.slice(0, source.indexOf('const prepare = useCallback('));
+    expect(beforeSave.length).toBeGreaterThan(0);
+    expect(beforeSave).not.toContain('acceptEligibility(');
+    expect(beforeSave).not.toContain('repo.createProfile');
     expect(beforeSave).not.toContain('acceptEligibility(');
     expect(beforeSave).not.toContain('repo.createProfile');
   });

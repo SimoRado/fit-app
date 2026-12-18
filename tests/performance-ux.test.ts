@@ -96,15 +96,16 @@ describe('exercise library initialization', () => {
   it('imports offline from the bundled module in a few batched statements', async () => {
     const { sql, adapter, counters } = database();
     await importExerciseCatalog(adapter);
-    expect(count(sql, 'exercise_catalog')).toBe(1321);
-    const batches = Math.ceil(1321 / CATALOG_IMPORT_BATCH);
+    expect(count(sql, 'exercise_catalog')).toBe(1333);
+    const batches = Math.ceil(1333 / CATALOG_IMPORT_BATCH);
     expect(counters.transactions).toBe(batches + 1);
     expect(counters.writes).toBeLessThanOrEqual(batches * 3 + 10);
     const stored = JSON.parse((sql.prepare('SELECT instruction_steps FROM exercise_catalog LIMIT 1').get() as { instruction_steps: string }).instruction_steps) as Record<string, unknown>;
     expect(Object.keys(stored).every(code => (storedInstructionLanguages as readonly string[]).includes(code))).toBe(true);
     expect(stored.en).toBeTruthy();
     const module = source('src/data/exerciseCatalog.ts');
-    expect(module).toContain("await import('./catalog/exercises.json')");
+    expect(module).toContain("import('./catalog/exercises.json')");
+    expect(module).toContain("import('./editorialExercises')");
     expect(module).not.toMatch(/fetch\(|https?:\/\//);
     expect(catalogRows).toHaveLength(1321);
   });
@@ -130,7 +131,7 @@ describe('exercise library initialization', () => {
     await expect(importExerciseCatalog(adapter)).rejects.toThrow();
     failNext(null);
     await importExerciseCatalog(adapter);
-    expect(count(sql, 'exercise_catalog')).toBe(1321);
+    expect(count(sql, 'exercise_catalog')).toBe(1333);
     expect(count(sql, 'exercise_catalog_imports')).toBe(1);
   });
 

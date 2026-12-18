@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { proStatus, type ProSignal } from '../core/proAccess';
 import { Text } from './LocalizedText';
 import { MotionPressable } from './MotionPressable';
-import { HeroWaves, LotusFlower, linearGradient } from './LotusArt';
+import { HeroWaves, LotusFlower } from './LotusArt';
 import { CubyMark } from './CubyMark';
 import { fonts, brand } from './theme';
 import { usePalette } from './voltKit';
@@ -27,7 +27,8 @@ export function ProMembershipCard({ signal, onOpen }: { signal: ProSignal; onOpe
   const actionInk = volt ? brand.ink : brand.violet;
   const glow = volt ? (p.light ? '0px 14px 30px -14px rgba(11,20,70,0.55)' : undefined)
     : p.light ? '0px 18px 40px -16px rgba(73,16,139,0.55)' : '0px 0px 0px 1px rgba(226,110,229,0.18), 0px 20px 44px -18px rgba(226,110,229,0.35)';
-  const surface = { borderRadius: 24, overflow: 'hidden' as const, backgroundImage: linearGradient(140, p.hero), ...(glow ? { boxShadow: glow } : {}) };
+  // Solid hero surface (Volt's hero is already solid; Lotus drops its violet → orchid gradient here).
+  const surface = { borderRadius: 24, overflow: 'hidden' as const, backgroundColor: p.heroCard, ...(glow ? { boxShadow: glow } : {}) };
 
   if (status === 'pro') {
     return <MotionPressable pressScale={0.98} accessibilityRole="button" accessibilityLabel="Cubyfit Pro is active. Manage your membership" onPress={onOpen}

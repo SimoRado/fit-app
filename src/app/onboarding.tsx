@@ -1,185 +1,222 @@
-import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BackHandler, View } from 'react-native';
 import { router } from 'expo-router';
 import { useMutation } from 'convex/react';
 import { useAuth, useUser } from '@clerk/expo';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { api } from '../../convex/_generated/api';
 import { dayKey } from '../core/date';
 import { ageOnDay } from '../../shared/ageEligibility';
 import { PRIVACY_VERSION, TERMS_VERSION } from '../../shared/legalVersions';
 import { validateProfileValues } from '../core/validation';
-import { Language, Profile } from '../core/types';
+import { Profile } from '../core/types';
 import { getLocalAccount, localSyncGeneration, repo } from '../data/db';
-import { STYLE_MODE_KEY, useApp, usePersonalization } from '../state/app';
-import { prefKeys, type Sex } from '../core/nutritionTargets';
-import { startingPointComplete, startingPointIssue } from '../core/onboardingProfile';
-import { useSegmentThumb } from '../ui/segmentMotion';
-import Animated, { FadeIn } from 'react-native-reanimated';
-import { useReducedMotion } from '../ui/motion';
-import { Button, Card, Choices, Field, message, MultiChoices, Page, styles } from '../ui/components';
-import { Text } from '../ui/LocalizedText';
-import { PageTitle } from '../ui/voltKit';
+import { STYLE_MODE_KEY, useApp } from '../state/app';
+import { prefKeys } from '../core/nutritionTargets';
+import { birthEligibility, canBeginProfile } from '../core/authMode';
 import { localize } from '../core/i18n';
-import { birthEligibility, canBeginProfile, languageOptions, reviewEditStep } from '../core/authMode';
-import { Ionicons } from '@expo/vector-icons';
-import { MotionPressable, TapPressable as Pressable } from '../ui/MotionPressable';
-import { colors, fonts } from '../ui/theme';
-import { BirthDateField } from '../ui/BirthDateField';
+import {
+  ONBOARDING_STEPS, birthKey, bodySex, defaultBirth, experienceFor, fitnessGoalFor, growthGoalsFor, initialStyle, onboardingName, profileHeightCm, profileWeightKg,
+  type BirthParts, type BodyChoice, type ExperienceKey, type GoalKey, type UnitSystem,
+} from '../core/onboardingFlow';
+import { useVoltTheme } from '../ui/VoltThemeProvider';
+import { usePalette } from '../ui/voltKit';
+import { useReducedMotion } from '../ui/motion';
+import { Text } from '../ui/LocalizedText';
+import { fonts } from '../ui/theme';
+import { CubyMark } from '../ui/CubyMark';
+import { BottomSheet } from '../ui/BottomSheet';
+import { TapPressable as Pressable } from '../ui/MotionPressable';
 import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
+import { ContinueButton, OnboardingLayout } from '../ui/onboarding/OnboardingLayout';
+import { BirthdayStep, BodyStep, GoalStep, HeightStep, RhythmStep, WeightStep } from '../ui/onboarding/steps';
+
+/** Network steps (eligibility record, profile identity reservation) give up after this, so preparation never hangs. */
+const NETWORK_TIMEOUT_MS = 20000;
+/** The setup screen stays at least this long, so it reads as a step rather than a flash. */
+const MIN_SETUP_MS = 900;
+
+const withTimeout = <T,>(promise: Promise<T>, ms: number) => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('timeout')), ms);
+  promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+});
+
+type Phase = 'questions' | 'preparing' | 'failed';
+const TITLES = ['Which body should we plan around?', 'When were you born?', 'How tall are you?', 'What do you weigh today?', 'What matters most right now?', 'How much have you trained before?'] as const;
+const DESCRIPTIONS = [
+  'This sets calorie estimates and the body model. It also picks your look — both can be changed later.',
+  'Your age changes how much energy your body uses at rest.',
+  'Drag the line, or use the buttons.',
+  'Roughly is fine — you can log your real weight any morning.',
+  'Pick one. Everything else still counts — this just sets the priority.',
+  undefined,
+] as const;
 
 export default function Onboarding() {
   const { userId } = useAuth();
-  const { refresh, profile: existingProfile, language: appLanguage, setLanguage: applyLanguage } = useApp();
   const { user } = useUser();
+  const { refresh, profile: existingProfile, language, measurementSystem } = useApp();
+  const { style, setStyle } = useVoltTheme();
   const acceptEligibility = useMutation(api.eligibility.accept);
   const reserveProfileIdentity = useMutation(api.sync.reserveProfileIdentity);
-  const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false);
-  const [name, setName] = useState(''), [birth, setBirth] = useState(''), [height, setHeight] = useState(''), [weight, setWeight] = useState(''), [target, setTarget] = useState('');
-  const [experience, setExperience] = useState('Beginner'), [goal, setGoal] = useState('Improve general fitness'), [growth, setGrowth] = useState<string[]>(['Build discipline']), [language, setLanguage] = useState<Language>(appLanguage);
-  const [step, setStep] = useState(0), [busy, setBusy] = useState(false);
-  const [legalAccepted, setLegalAccepted] = useState(false);
-  // Required, never preselected: the existing body.sex value (calorie estimates only, never colours).
-  const [sex, setSex] = useState<Sex | null>(null);
-  const { style } = usePersonalization();
-  useEffect(() => { if (!name && user?.fullName) setName(user.fullName); }, [name, user?.fullName]);
-  useEffect(() => { if (existingProfile) router.replace('/(tabs)'); }, [existingProfile]);
+  const [today] = useState(dayKey);
 
-  function values() {
-    return validateProfileValues({ name, birth_date: birth, height_cm: Number(height), start_weight: Number(weight), target_weight: target ? Number(target) : null });
-  }
-  const birthStatus = birthEligibility(birth, dayKey(), ageOnDay);
-  async function next() {
-    if (busy) return;
-    try {
-      if (step === 0 && (!name.trim() || !birth || !/^\d{4}-\d{2}-\d{2}$/.test(birth))) throw Error('Enter your full name and date of birth.');
-      if (step === 0) {
-        // Underage or invalid birthdays never advance and nothing is submitted to eligibility endpoints;
-        // the server still enforces 18+ when `eligibility.accept` runs at the final step.
-        if (birthStatus !== 'adult') return;
-        validateProfileValues({ name, birth_date: birth, height_cm: 170, start_weight: 70, target_weight: null });
-      }
-      if (step === 1) { const issue = startingPointIssue({ sex, height, weight, target }); if (issue) throw Error(issue); values(); }
-      if (step === 2 && !growth.length) throw Error('Select at least one personal growth goal.');
-      setStep(value => Math.min(3, value + 1));
-    } catch (error) { message(error); }
-  }
-  async function save() {
-    if (busy) return;
-    setBusy(true);
+  // Answers live here for the whole flow, so Back never loses them.
+  const [step, setStep] = useState(0);
+  const [body, setBody] = useState<BodyChoice | null>(null);
+  const [birth, setBirth] = useState<BirthParts>(() => defaultBirth(today));
+  const [heightCm, setHeightCm] = useState(170);
+  const [weightKg, setWeightKg] = useState(70);
+  const [unit, setUnit] = useState<UnitSystem>(measurementSystem === 'us' ? 'imperial' : 'metric');
+  const [goal, setGoal] = useState<GoalKey | null>(null);
+  const [experience, setExperience] = useState<ExperienceKey | null>(null);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false);
+  const [agreementsOpen, setAgreementsOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase>('questions');
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const running = useRef(false);
+  const navigated = useRef(false);
+  /** Profile id created by this screen: a retry after a later failure finishes setup instead of creating another one. */
+  const createdProfile = useRef<string | null>(null);
+
+  const goHome = useCallback(() => {
+    if (navigated.current) return;
+    navigated.current = true;
+    // `replace`: Back from Home can never return to onboarding.
+    router.replace('/(tabs)');
+  }, []);
+  // A profile restored from the cloud (or created on another device) wins over the questions.
+  useEffect(() => { if (existingProfile && phase !== 'preparing') goHome(); }, [existingProfile, phase, goHome]);
+
+  const back = useCallback(() => { if (phase === 'questions' && step > 0) setStep(value => value - 1); }, [phase, step]);
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (phase === 'preparing') return true;
+      if (phase === 'questions' && step > 0) { setStep(value => value - 1); return true; }
+      return false;
+    });
+    return () => listener.remove();
+  }, [phase, step]);
+
+  const chooseBody = (choice: BodyChoice) => {
+    setBody(choice);
+    // Initial look only: applied at once, saved with the profile, changeable later in Settings.
+    setStyle(initialStyle(choice));
+  };
+
+  const birthIso = birthKey(birth.year, birth.month, birth.day);
+  const adult = birthEligibility(birthIso, today, ageOnDay) === 'adult';
+  const answered = [body !== null, adult, true, true, goal !== null, experience !== null][step];
+
+  const next = () => {
+    if (!answered) return;
+    if (step < ONBOARDING_STEPS.length - 1) { setStep(value => value + 1); return; }
+    setAgreementsOpen(true);
+  };
+
+  const prepare = useCallback(async () => {
+    if (running.current || navigated.current) return;
+    running.current = true;
+    setFailure(null);
+    setPhase('preparing');
+    const started = Date.now();
     try {
       if (!canBeginProfile(legalAccepted, false) || !healthSyncAuthorized) throw Error('Accept the Terms and authorize account data synchronization before continuing.');
-      if (await repo.profile()) { await refresh(); router.replace('/(tabs)'); return; }
-      const valid = values();
-      if (!growth.length) throw Error('Select at least one personal growth goal.');
-      await acceptEligibility({ birthDate: valid.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized });
-      if (!userId || getLocalAccount() !== userId) throw Error('Account changed during onboarding');
-      const identity = await reserveProfileIdentity({ expectedSubject: userId, expectedGeneration: await localSyncGeneration() });
-      if (getLocalAccount() !== userId) throw Error('Account changed during onboarding');
-      if (identity.existing) throw Error('This account already has a fitness profile. Cubyfit is restoring it automatically.');
-      const profile: Profile = { id: identity.profileId, ...valid, experience, fitness_goal: goal, growth_goals: growth.join(','), language, completed_at: new Date().toISOString() };
-      if (!sex || !valid.target_weight) throw Error(startingPointIssue({ sex, height, weight, target }) ?? 'Enter your target weight.');
-      await repo.createProfile(profile); await repo.setPreference('terms_accepted_version', TERMS_VERSION);
-      await repo.setPreference(prefKeys.sex, sex);
-      // New profiles keep the colours they chose explicitly; sex never selects a theme.
-      await repo.setPreference(STYLE_MODE_KEY, style); await refresh(); router.replace('/(tabs)');
-    } catch (error) { message(error); } finally { setBusy(false); }
-  }
+      if (!body || !goal || !experience) throw Error('Answer every question before continuing.');
+      const name = onboardingName({ firstName: user?.firstName, fullName: user?.fullName, username: user?.username, email: user?.primaryEmailAddress?.emailAddress }, localize('Cubyfit member', language));
+      const valid = validateProfileValues({ name, birth_date: birthIso, height_cm: profileHeightCm(heightCm), start_weight: profileWeightKg(weightKg), target_weight: null });
 
-  const ageBlocked = step === 0 && birthStatus !== 'adult';
-  const startingBlocked = step === 1 && !startingPointComplete({ sex, height, weight, target });
-  const titles = ["Let's get to know you", 'Your starting point', 'Your goals', 'Review your details'];
-  const details = ['Progress over perfection. Become better, one day at a time.', 'Tell us where you are starting from.', 'What would you like to focus on?', 'Check everything looks right, then let’s begin.'];
-  const ready = canBeginProfile(legalAccepted, busy) && healthSyncAuthorized;
-  const footer = <>
-    {step > 0 && <View style={{ flex: 1 }}><Button title="Back" kind="ghost" onPress={() => setStep(value => value - 1)}/></View>}
-    <View style={{ flex: 2 }}><Button title={step === 3 ? busy ? 'Saving…' : "Let's Begin" : 'Continue  →'} onPress={step === 3 ? save : next} disabled={step === 3 ? !ready : busy || ageBlocked || startingBlocked}/></View>
+      const local = await repo.profile();
+      if (local && local.id !== createdProfile.current) { await refresh(); goHome(); return; }
+      if (!local) {
+        // Unchanged protections: server-side 18+ record, then a per-account profile identity reservation.
+        await withTimeout(acceptEligibility({ birthDate: valid.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized }), NETWORK_TIMEOUT_MS);
+        if (!userId || getLocalAccount() !== userId) throw Error('Account changed during onboarding');
+        const identity = await withTimeout(reserveProfileIdentity({ expectedSubject: userId, expectedGeneration: await localSyncGeneration() }), NETWORK_TIMEOUT_MS);
+        if (getLocalAccount() !== userId) throw Error('Account changed during onboarding');
+        // A fresh device whose account already has a cloud profile restores it — never a competing profile.
+        if (identity.existing) throw Error('This account already has a fitness profile. Cubyfit is restoring it automatically.');
+        if (await repo.profile()) { await refresh(); goHome(); return; }
+        const profile: Profile = {
+          id: identity.profileId, ...valid, experience: experienceFor(experience), fitness_goal: fitnessGoalFor(goal),
+          growth_goals: growthGoalsFor(goal), language, completed_at: new Date().toISOString(),
+        };
+        // One transaction: the profile and its single starting-weight record.
+        await repo.createProfile(profile);
+        createdProfile.current = profile.id;
+      }
+      // Settings are idempotent, so a retry after a failure here rewrites them without duplicating records.
+      await repo.setPreference('terms_accepted_version', TERMS_VERSION);
+      const sex = bodySex(body);
+      if (sex) await repo.setPreference(prefKeys.sex, sex);
+      await repo.setPreference(STYLE_MODE_KEY, style);
+      await repo.setPreference('measurement_system', unit === 'imperial' ? 'us' : 'metric');
+      // SQLite is now complete; local changes queue for automatic sync. Home opens on its own skeleton.
+      await refresh();
+      const wait = MIN_SETUP_MS - (Date.now() - started);
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      goHome();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : '';
+      const known = ['Account changed during onboarding', 'This account already has a fitness profile. Cubyfit is restoring it automatically.', 'Accept the Terms and authorize account data synchronization before continuing.', 'Answer every question before continuing.', 'Cubyfit is for adults aged 18 and older.'];
+      setFailure(known.includes(text) ? text : 'We couldn’t finish setting up. Check your connection and try again — your answers are kept.');
+      setPhase('failed');
+    } finally {
+      running.current = false;
+    }
+  }, [legalAccepted, healthSyncAuthorized, body, goal, experience, user, language, birthIso, heightCm, weightKg, refresh, goHome, acceptEligibility, userId, reserveProfileIdentity, style, unit]);
+
+  if (phase !== 'questions') return <SetupScreen failure={phase === 'failed' ? failure : null} onRetry={prepare} onBack={() => { setPhase('questions'); setFailure(null); }} language={language}/>;
+
+  const stepView = [
+    <BodyStep key="body" value={body} onChange={chooseBody} language={language}/>,
+    <BirthdayStep key="birthday" value={birth} onChange={setBirth} today={today} language={language}/>,
+    <HeightStep key="height" heightCm={heightCm} onChange={setHeightCm} unit={unit} onUnit={setUnit} language={language}/>,
+    <WeightStep key="weight" weightKg={weightKg} heightCm={heightCm} onChange={setWeightKg} unit={unit} onUnit={setUnit} language={language}/>,
+    <GoalStep key="goal" value={goal} onChange={setGoal} language={language}/>,
+    <RhythmStep key="rhythm" value={experience} onChange={setExperience} language={language}/>,
+  ][step];
+  const ready = canBeginProfile(legalAccepted, false) && healthSyncAuthorized;
+
+  return <>
+    <OnboardingLayout step={step} language={language} title={localize(TITLES[step], language)} description={DESCRIPTIONS[step] && localize(DESCRIPTIONS[step], language)}
+      onBack={step > 0 ? back : undefined} onContinue={next} continueDisabled={!answered} scroll={step !== 2 && step !== 3}>
+      {stepView}
+    </OnboardingLayout>
+    {/* Mandatory before any profile is created (unchanged requirements, now shown on the final answer). */}
+    <BottomSheet visible={agreementsOpen} title={localize('Before we set things up', language)} onClose={() => setAgreementsOpen(false)}>{close => <View style={{ gap: 14 }}>
+      <LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/>
+      <HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/>
+      <ContinueButton label="Set up Cubyfit" disabled={!ready} language={language} onPress={() => close(() => { void prepare(); })}/>
+    </View>}</BottomSheet>
   </>;
-  const edit = (target: number) => <Pressable accessibilityRole="button" accessibilityLabel={localize('Edit', appLanguage)} hitSlop={8} onPress={() => setStep(target)}><Text style={{ color: colors.accent, fontFamily: fonts.bold, fontSize: 13 }}>Edit</Text></Pressable>;
-  const summaryRow = (label: string, value: string) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}><Text style={{ color: colors.muted, fontSize: 14 }}>{label}</Text><Text style={{ flexShrink: 1, color: colors.text, fontFamily: fonts.bold, fontSize: 14, textAlign: 'right' }}>{value}</Text></View>;
-  const tile = (value: string, unit: string, label: string) => <View key={label} style={{ flex: 1, minHeight: 66, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.light ? colors.soft1 : colors.card2, paddingVertical: 8 }}>
-    <Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 21 }}>{value}<Text style={{ color: colors.muted, fontFamily: fonts.bold, fontSize: 12 }}>{unit}</Text></Text>
-    <Text style={{ color: colors.muted, fontSize: 11.5 }}>{label}</Text>
-  </View>;
-  const eyebrow = (label: string) => <Text style={{ color: colors.muted, fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.9, textTransform: 'uppercase' }}>{label}</Text>;
-
-  return <Page key={step} title="" footer={footer}>
-    {/* Top row: back, step counter and guest-data shortcut. */}
-    <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      {step > 0 && <MotionPressable pressScale={0.9} accessibilityRole="button" accessibilityLabel={localize('Back', appLanguage)} hitSlop={6} onPress={() => setStep(value => value - 1)} style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.c8, ...(colors.light ? { boxShadow: '0px 2px 10px rgba(11,20,70,0.12)' } : { borderWidth: 1, borderColor: colors.borderStrong }) }}><Ionicons name={appLanguage === 'ar' ? 'chevron-forward' : 'chevron-back'} size={18} color={colors.text}/></MotionPressable>}
-      <Text style={{ flex: 1, color: colors.muted, fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.9 }}>{'STEP ' + (step + 1) + ' OF 4'}</Text>
-    </View>
-    <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 4, now: step + 1 }} style={{ flexDirection: 'row', gap: 6 }}>{[0, 1, 2, 3].map(index => <View key={index} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: index <= step ? colors.g1 : colors.qTrack }}/>)}</View>
-    <View style={{ gap: 8 }}>
-      <PageTitle title={titles[step]} size={34}/>
-      <Text style={[styles.muted, { marginTop: -4 }]}>{details[step]}</Text>
-    </View>
-    {step === 0 && <>
-      <Card><Field label="Full name" value={name} onChangeText={setName}/><BirthDateField value={birth} onChangeText={setBirth}/>
-        {birthStatus === 'underage' && <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="alert-circle" size={16} color={colors.danger}/><Text style={{ flex: 1, color: colors.danger, fontFamily: fonts.semibold, fontSize: 13 }}>You must be at least 18 years old to continue.</Text></View>}
-        {birthStatus !== 'underage' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="information-circle-outline" size={15} color={colors.muted}/><Text style={{ flex: 1, color: colors.muted, fontSize: 12.5 }}>You must be 18 or older to use Cubyfit.</Text></View>}
-      </Card>
-    </>}
-    {step === 1 && <Card>
-      <Choices label="Language" options={['en', 'fr', 'ar'] as const} value={language} onChange={nextLanguage => { setLanguage(nextLanguage); applyLanguage(nextLanguage); }}/>
-      <SexSelector value={sex} onChange={setSex} rtl={appLanguage === 'ar'}/>
-      <Field label="Height (cm)" value={height} onChangeText={setHeight} keyboardType="decimal-pad"/>
-      <Field label="Current weight (kg)" value={weight} onChangeText={setWeight} keyboardType="decimal-pad"/>
-      <Field label="Target weight (kg)" value={target} onChangeText={setTarget} keyboardType="decimal-pad"/>
-    </Card>}
-    {step === 2 && <Card>
-      <Choices label="Experience" options={['Beginner', 'Intermediate', 'Advanced']} value={experience} onChange={setExperience} equalRow/>
-      <Text style={styles.label}>Fitness goal</Text>
-      <View style={{ gap: 8 }}>{([['Lose weight', 'scale-outline', 'A gentle, sustainable deficit'], ['Gain muscle', 'barbell-outline', 'Build strength with a small surplus'], ['Improve general fitness', 'pulse-outline', 'Train regularly, recover well'], ['Maintain current fitness', 'shield-checkmark-outline', 'Stay steady and balanced']] as const).map(([option, icon, detail]) => {
-        const on = goal === option;
-        return <MotionPressable key={option} selected={on} pressScale={0.98} accessibilityRole="radio" accessibilityState={{ selected: on }} onPress={() => setGoal(option)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 20, backgroundColor: colors.c8, borderWidth: 1.5, borderColor: on ? colors.accent : colors.c8Line }}>
-          <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.light ? colors.paleBlue : colors.soft1 }}><Ionicons name={icon} size={18} color={colors.accent}/></View>
-          <View style={{ flex: 1 }}><Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 15 }}>{option}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{detail}</Text></View>
-          {on && <Ionicons name="checkmark-circle" size={21} color={colors.accent}/>}
-        </MotionPressable>;
-      })}</View>
-      <MultiChoices label="Personal growth goals" options={['Build discipline', 'Improve consistency', 'Build healthier habits', 'Improve productivity']} value={growth} onChange={setGrowth} columns/>
-    </Card>}
-    {step === 3 && <>
-      <Card>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>{eyebrow('About you')}{edit(reviewEditStep.about)}</View>
-        {summaryRow('Name', name.trim())}{summaryRow('Birthday', formatBirthday(birth, appLanguage))}{summaryRow('Sex', sex === 'female' ? 'Female' : sex === 'male' ? 'Male' : '–')}{summaryRow('Language', languageOptions.find(option => option.code === language)?.label ?? language)}
-      </Card>
-      <Card>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>{eyebrow('Body')}{edit(reviewEditStep.body)}</View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>{tile(height, 'cm', 'Height')}{tile(weight, 'kg', 'Weight')}{tile(target || '–', target ? 'kg' : '', 'Target')}</View>
-      </Card>
-      <Card>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>{eyebrow('Goals')}{edit(reviewEditStep.goals)}</View>
-        {summaryRow('Experience', experience)}{summaryRow('Fitness goal', goal)}{summaryRow('Personal growth goals', growth.map(item => localize(item, appLanguage)).join(', '))}
-      </Card>
-      <Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/><HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/></Card>
-      <Text style={{ textAlign: 'center', color: colors.muted, fontSize: 12 }}>You can edit all of this later in Profile.</Text>
-    </>}
-  </Page>;
 }
 
-const bcp47: Record<Language, string> = { en: 'en-GB', fr: 'fr-FR', ar: 'ar' };
-function formatBirthday(iso: string, language: Language) {
-  const [year, month, day] = iso.split('-').map(Number);
-  if (!year || !month || !day) return iso;
-  try { return new Intl.DateTimeFormat(bcp47[language], { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(year, month - 1, day, 12)); } catch { return iso; }
-}
-
-/** Male | Female pill selector (same sliding thumb as other segmented controls); nothing preselected. */
-function SexSelector({ value, onChange, rtl }: { value: Sex | null; onChange: (value: Sex) => void; rtl: boolean }) {
+/** Themed setup state: logo with a soft pulse while the profile is saved; a retry state that keeps every answer. */
+function SetupScreen({ failure, onRetry, onBack, language }: { failure: string | null; onRetry: () => void; onBack: () => void; language: 'en' | 'fr' | 'ar' }) {
+  const p = usePalette();
+  const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { onLayout, thumbStyle, cell, measured } = useSegmentThumb(value === 'female' ? 1 : 0, 2, rtl);
-  return <View style={{ gap: 7 }}>
-    <Text style={styles.label}>Sex</Text>
-    <View accessibilityRole="radiogroup" onLayout={onLayout} style={{ flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: colors.light ? colors.soft1 : colors.card2 }}>
-      {measured && value && <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} pointerEvents="none" style={[{ position: 'absolute', start: 4, top: 4, bottom: 4, width: cell, borderRadius: 999, backgroundColor: colors.c8, ...(colors.light ? { boxShadow: '0px 2px 8px rgba(11,20,70,0.12)' } : { borderWidth: 1, borderColor: colors.borderStrong }) }, thumbStyle]}/>}
-      {(['male', 'female'] as const).map(option => {
-        const on = value === option;
-        return <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => onChange(option)} style={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 999 }}>
-          <Text style={{ color: on ? colors.text : colors.muted, fontFamily: fonts.bold, fontSize: 14 }}>{option === 'male' ? 'Male' : 'Female'}</Text>
-        </Pressable>;
-      })}
-    </View>
-    <Text style={{ color: colors.muted, fontSize: 12 }}>Used for calorie estimates.</Text>
+  const pulse = useSharedValue(1);
+  useEffect(() => {
+    if (reduced || failure) { pulse.set(1); return; }
+    pulse.set(withRepeat(withSequence(withTiming(1.07, { duration: 700, easing: Easing.inOut(Easing.quad) }), withTiming(1, { duration: 700, easing: Easing.inOut(Easing.quad) })), -1));
+  }, [reduced, failure, pulse]);
+  const logoStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
+  return <View style={{ flex: 1, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingTop: insets.top, paddingBottom: insets.bottom + 16, direction: language === 'ar' ? 'rtl' : 'ltr' }}>
+    <Animated.View style={logoStyle}><CubyMark size={84} variant="brand"/></Animated.View>
+    {failure ? <Animated.View entering={reduced ? undefined : FadeIn.duration(220)} style={{ alignSelf: 'stretch', alignItems: 'center', gap: 14, marginTop: 28 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Ionicons name="alert-circle-outline" size={20} color={p.danger}/><Text accessibilityRole="header" style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 22 }}>Setup paused</Text></View>
+      <Text accessibilityRole="alert" style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>{failure}</Text>
+      <View style={{ alignSelf: 'stretch', marginTop: 10 }}><ContinueButton label="Try again" onPress={onRetry} language={language}/></View>
+      <Pressable accessibilityRole="button" onPress={onBack} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 14 }}>Review my answers</Text></Pressable>
+    </Animated.View> : <View accessible accessibilityRole="progressbar" accessibilityLabel={localize('Setting up your Cubyfit', language)} style={{ alignItems: 'center', gap: 8, marginTop: 28 }}>
+      <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 22 }}>Setting up your Cubyfit</Text>
+      <Text style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 14 }}>Saving your profile on this device</Text>
+    </View>}
   </View>;
 }

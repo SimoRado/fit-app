@@ -8,6 +8,7 @@ import { localize } from '../core/i18n';
 import { ensureExerciseCatalog, exerciseCatalogState, repo, subscribeExerciseCatalog } from '../data/db';
 import { storageErrorMessage } from '../core/errors';
 import { normalizeExerciseText, type ExerciseDetail } from '../data/exerciseCatalog';
+import { exerciseDisplayName } from '../data/exercisePresentation';
 import { perfMark, perfNow } from '../core/perf';
 import { useApp } from '../state/app';
 import { message } from './components';
@@ -54,6 +55,7 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
   const [moreFilters, setMoreFilters] = useState(false);
   const [filters, setFilters] = useState({ muscles: [] as string[], equipment: [] as string[], categories: [] as string[] });
   const [results, setResults] = useState<Result[]>([]);
+  const [resultLimit, setResultLimit] = useState(24);
   const [resultKey, setResultKey] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExerciseDetail | null>(null);
   const lastPick = useRef(0);
@@ -64,7 +66,7 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
   const catalog = useSyncExternalStore(subscribeExerciseCatalog, exerciseCatalogState);
   const searchInputAt = useRef(0);
   const searchGate = useRef(new SearchRequestGate());
-  const searchKey = JSON.stringify([normalizeExerciseText(search), muscle, equipment, category]);
+  const searchKey = JSON.stringify([normalizeExerciseText(search), muscle, equipment, category, resultLimit]);
   const visibleResults = resultKey === searchKey ? results : [];
   useEffect(() => { let active = true; repo.exerciseFilters().then(rows => { if (active) setFilters(rows); }).catch(() => undefined); return () => { active = false; }; }, [attempt]);
   useEffect(() => {
@@ -77,18 +79,18 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
     // Never spin forever: after 20 s offer a retry even if the query has not settled.
     const watchdog = setTimeout(() => { if (active) { setLoading(false); setFailure('The exercise library is taking longer than expected.'); } }, 20000);
     if (catalog.status !== 'ready') {
-      void repo.searchQuickExercises(search, muscle, equipment, category)
+      void repo.searchQuickExercises(search, muscle, equipment, category, resultLimit)
         .then(rows => {
           if (active && !fullSearchSucceeded && gate.isCurrent(request)) { setResults(rows); setResultKey(key); }
         })
         .catch(() => undefined);
     }
-    repo.searchExercises(search, muscle, equipment, category)
+    repo.searchExercises(search, muscle, equipment, category, resultLimit)
       .then(rows => { fullSearchSucceeded = true; if (active && gate.isCurrent(request)) { setResults(rows); setResultKey(key); setFailure(null); } })
       .catch(cause => { if (active && gate.isCurrent(request)) setFailure(storageErrorMessage(cause)); })
       .finally(() => { if (active && gate.isCurrent(request)) { clearTimeout(watchdog); setLoading(false); } });
     return () => { active = false; clearTimeout(watchdog); gate.cancel(request); };
-  }, [search, muscle, equipment, category, attempt, searchKey, catalog.status]);
+  }, [search, muscle, equipment, category, resultLimit, attempt, searchKey, catalog.status]);
   useEffect(() => {
     if (resultKey !== searchKey || !searchInputAt.current) return;
     perfMark('exercise input-to-results commit', searchInputAt.current);
@@ -108,14 +110,14 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
   const steps = detail ? JSON.parse(detail.instruction_steps) as Record<string, string[]> : null;
   const secondary = detail ? JSON.parse(detail.secondary_muscles) as string[] : [];
   const filtered = !!(muscle || equipment || category);
-  const clearFilters = () => { setMuscle(''); setEquipment(''); setCategory(''); };
+  const clearFilters = () => { setMuscle(''); setEquipment(''); setCategory(''); setResultLimit(24); };
   const soft = isLight(p) ? p.soft1 : p.card2;
 
   return <View style={{ gap: 12 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 14, borderRadius: 999, backgroundColor: p.c8, borderWidth: 1.5, borderColor: p.borderStrong }}>
       <Ionicons name="search" size={17} color={p.muted}/>
-      <TextInput accessibilityLabel={localize('Search exercises', language)} value={search} onChangeText={value => { searchInputAt.current = perfNow(); setSearch(value); }} placeholder={localize('Name, muscle, equipment, or category', language)} placeholderTextColor={p.subtle} autoCorrect={false} returnKeyType="search" style={{ flex: 1, minHeight: 44, color: p.text, fontFamily: fonts.semibold, fontSize: 15 }}/>
-      {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} onPress={() => setSearch('')}><Ionicons name="close-circle" size={18} color={p.muted}/></Pressable>}
+      <TextInput accessibilityLabel={localize('Search exercises', language)} value={search} onChangeText={value => { searchInputAt.current = perfNow(); setResultLimit(24); setSearch(value); }} placeholder={localize('Name, muscle, equipment, or category', language)} placeholderTextColor={p.subtle} autoCorrect={false} returnKeyType="search" style={{ flex: 1, minHeight: 44, color: p.text, fontFamily: fonts.semibold, fontSize: 15, textAlign: language === 'ar' ? 'right' : 'left', writingDirection: language === 'ar' ? 'rtl' : 'ltr' }}/>
+      {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} onPress={() => { setResultLimit(24); setSearch(''); }}><Ionicons name="close-circle" size={18} color={p.muted}/></Pressable>}
     </View>
     <Filter title="Muscle group" values={filters.muscles} value={muscle} change={setMuscle}/>
     {moreFilters && <>
@@ -124,21 +126,22 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
     </>}
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Pressable accessibilityRole="button" onPress={() => setMoreFilters(value => !value)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 }}><Ionicons name={moreFilters ? 'chevron-up' : 'options-outline'} size={14} color={p.accent}/><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>{moreFilters ? 'Fewer filters' : 'Equipment & category'}</Text></Pressable>
-      {filtered ? <Pressable accessibilityRole="button" onPress={clearFilters} style={{ paddingVertical: 4 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>Clear filters</Text></Pressable> : <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12 }}>{visibleResults.length === 60 ? '60+ matches' : `${visibleResults.length} match${visibleResults.length === 1 ? '' : 'es'}`}</Text>}
+      {filtered ? <Pressable accessibilityRole="button" onPress={clearFilters} style={{ paddingVertical: 4 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>Clear filters</Text></Pressable> : <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12 }}>{visibleResults.length === resultLimit ? `${resultLimit}+ matches` : `${visibleResults.length} match${visibleResults.length === 1 ? '' : 'es'}`}</Text>}
     </View>
     {loading && visibleResults.length > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><ActivityIndicator size="small" color={p.muted}/><Text style={{ color: p.muted, fontSize: 11 }}>Updating local results…</Text></View>}
     <Profiler id="exercise-search-results" onRender={reportExerciseSearchRender}>
       <View style={{ gap: 8 }}>
       {visibleResults.map(exercise => {
+        const displayName = exerciseDisplayName(exercise, language);
         const added = selectedIds.has(exercise.id);
         const open = detail?.exercise_id === exercise.id;
         return <View key={exercise.id} style={{ borderRadius: 20, backgroundColor: p.c8, borderWidth: 1, borderColor: added ? p.g1 : p.c8Line, overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingLeft: 12, paddingRight: 10 }}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${exercise.name} details`} disabled={!exercise.muscle_group} onPress={() => { void toggleDetail(exercise.id); }} style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text numberOfLines={2} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 14 }}>{exercise.name}</Text>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${displayName} details`} disabled={!exercise.muscle_group} onPress={() => { void toggleDetail(exercise.id); }} style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text numberOfLines={2} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 14 }}>{displayName}</Text>
               <Text numberOfLines={1} style={{ color: p.muted, fontFamily: fonts.medium, fontSize: 12, textTransform: 'capitalize' }}>{exercise.custom ? 'Custom exercise' : [exercise.muscle_group, exercise.equipment].filter(Boolean).join(' · ')}{exercise.muscle_group ? `  ·  ${open ? 'Hide' : 'Details'}` : ''}</Text>
             </Pressable>
-            <MotionPressable pressScale={0.9} accessibilityRole="button" accessibilityLabel={added ? `${exercise.name} is already added` : `Add ${exercise.name}`} onPress={() => pick(exercise)}
+            <MotionPressable pressScale={0.9} accessibilityRole="button" accessibilityLabel={added ? `${displayName} is already added` : `Add ${displayName}`} onPress={() => pick(exercise)}
               style={{ minWidth: 72, height: 34, borderRadius: 17, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 12, backgroundColor: added ? soft : p.g1 }}>
               <Ionicons name={added ? 'checkmark' : 'add'} size={15} color={added ? p.accent : p.plInk}/>
               <Text style={{ color: added ? p.accent : p.plInk, fontFamily: fonts.bold, fontSize: 12 }}>{added ? 'Added' : 'Add'}</Text>
@@ -154,7 +157,7 @@ export function ExerciseBrowser({ onSelect, selectedIds = new Set<string>() }: {
       })}
       </View>
     </Profiler>
-    {visibleResults.length === 60 && <Text style={{ color: p.muted, fontSize: 12 }}>Showing the first 60 matches. Refine your search for more.</Text>}
+    {visibleResults.length === resultLimit && <Pressable accessibilityRole="button" onPress={() => setResultLimit(value => value + 24)} style={{ alignSelf: 'center', padding: 12 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 13 }}>Show more exercises</Text></Pressable>}
     {(loading && !visibleResults.length) || (catalog.status === 'loading' && !visibleResults.length) ? <ExerciseResultsSkeleton/>
       : failure && !visibleResults.length ? <View style={{ gap: 10, padding: 16, borderRadius: 18, backgroundColor: soft }}>
         <Text accessibilityRole="alert" style={{ color: p.text, fontFamily: fonts.semibold, fontSize: 13 }}>{failure}</Text>

@@ -28,8 +28,8 @@ describe('Home calendar selection', () => {
 });
 
 describe('small UI refinements', () => {
-  it('gives the Volt Light workout legend a contrasting icon', () => {
-    expect(read('src/app/(tabs)/index.tsx')).toContain("color={p.light && p.style === 'volt' ? p.chipFg : p.q3}");
+  it('outlines the pale Volt Light workout key so it stays visible on white', () => {
+    expect(read('src/app/(tabs)/index.tsx')).toContain('borderWidth: p.light && color === p.q3 ? 1 : 0');
   });
   it('outlines unselected habit category cards with a softer border', () => {
     expect(read('src/ui/HabitEditor.tsx')).toContain('borderColor: on ? p.text : p.borderStrong, backgroundColor: p.c8');
@@ -44,8 +44,9 @@ describe('small UI refinements', () => {
 describe('onboarding step 1', () => {
   const onboarding = read('src/app/onboarding.tsx');
   it('shows exactly one age message', () => {
-    expect(onboarding).toContain("{birthStatus === 'underage' && <View accessibilityRole=\"alert\"");
-    expect(onboarding).toContain("{birthStatus !== 'underage' && <View");
+    const steps = read('src/ui/onboarding/steps.tsx');
+    expect(steps).toContain("{!adult ? localize('You must be at least 18 years old to continue.', language) : ageSentence(language, next, locale)}");
+    expect(onboarding).toContain('continueDisabled={!answered}');
     expect(birthEligibility('2010-02-02', '2026-11-27', ageOnDay)).toBe('underage');
     expect(birthEligibility('2000-02-02', '2026-11-27', ageOnDay)).toBe('adult');
   });

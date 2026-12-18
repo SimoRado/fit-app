@@ -107,7 +107,7 @@ function AppearanceCard({ appearance, style, selected, onPress }: { appearance: 
   const label = appearance === 'shore' ? 'Light' : 'Dark';
   return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={`${label} appearance`} onPress={onPress}
     style={{ flex: 1, minWidth: 0, gap: 10, padding: 8, paddingBottom: 12, borderRadius: 22, backgroundColor: p.c8, borderWidth: selected ? 2 : 1, borderColor: selected ? p.accent : p.c8Line }}>
-    <View style={{ borderRadius: 16, overflow: 'hidden', padding: 10, gap: 8, backgroundColor: m.bg, ...(appearance === 'shore' ? { backgroundImage: `radial-gradient(120% 80% at 100% 0%, ${m.style === 'lotus' ? 'rgba(226,110,229,0.18)' : 'rgba(156,203,255,0.35)'}, transparent 70%)` } : {}) }}>
+    <View style={{ borderRadius: 16, overflow: 'hidden', padding: 10, gap: 8, backgroundColor: m.bg, ...(appearance === 'shore' && m.style === 'volt' ? { backgroundImage: 'radial-gradient(120% 80% at 100% 0%, rgba(156,203,255,0.35), transparent 70%)' } : {}) }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: m.accent }}/>
         <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: m.text }}/>

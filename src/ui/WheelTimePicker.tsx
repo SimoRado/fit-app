@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Animated, Platform, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Platform, Text as NativeText, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { TapPressable as Pressable } from './MotionPressable';
 import { Text } from './LocalizedText';
 import { fonts, brand } from './theme';
@@ -17,11 +17,22 @@ export const WHEEL_ITEM = 40;
 const VISIBLE = 5;
 export const WHEEL_HEIGHT = WHEEL_ITEM * VISIBLE;
 
-function Wheel({ items, index, onChange, width, label, compact }: { items: string[]; index: number; onChange: (index: number) => void; width: number; label: string; compact: boolean }) {
+/**
+ * One snapping wheel column. Shared by the reminder time picker and the onboarding birthday picker.
+ * An `index` changed from outside (e.g. day 31 clamped to 28 after a month change) scrolls the wheel
+ * to match without reporting it back as a user change.
+ */
+export function Wheel({ items, index, onChange, width, label, compact, fontSize = 22, keyOf, rawFontFamily }: { items: string[]; index: number; onChange: (index: number) => void; width: number; label: string; compact: boolean; fontSize?: number; keyOf?: (item: string, position: number) => string; /** Items already localized (Intl): drawn as-is in this font, so app text localization cannot regroup them. */ rawFontFamily?: string }) {
   const p = usePalette();
   const reduced = useReducedMotion();
   const [scrollY] = useState(() => new Animated.Value(index * WHEEL_ITEM));
   const last = useRef(index);
+  const scroller = useRef<React.ComponentRef<typeof Animated.ScrollView>>(null);
+  useEffect(() => {
+    if (index === last.current) return;
+    last.current = index;
+    scroller.current?.scrollTo({ y: index * WHEEL_ITEM, animated: !reduced });
+  }, [index, reduced]);
   const settle = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = Math.max(0, Math.min(items.length - 1, Math.round(event.nativeEvent.contentOffset.y / WHEEL_ITEM)));
     if (next !== last.current) { last.current = next; onChange(next); }
@@ -30,7 +41,7 @@ function Wheel({ items, index, onChange, width, label, compact }: { items: strin
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={event => { const next = Math.max(0, Math.min(items.length - 1, index + (event.nativeEvent.actionName === 'increment' ? 1 : -1))); last.current = next; onChange(next); }}
     style={{ width, height: compact ? WHEEL_ITEM * 3 : WHEEL_HEIGHT }}>
-    <Animated.ScrollView
+    <Animated.ScrollView ref={scroller}
       nestedScrollEnabled showsVerticalScrollIndicator={false} snapToInterval={WHEEL_ITEM} decelerationRate="fast"
       overScrollMode="never" contentOffset={{ x: 0, y: index * WHEEL_ITEM }}
       contentContainerStyle={{ paddingVertical: compact ? WHEEL_ITEM : WHEEL_ITEM * 2 }}
@@ -41,8 +52,10 @@ function Wheel({ items, index, onChange, width, label, compact }: { items: strin
         const range = [(position - 2) * WHEEL_ITEM, (position - 1) * WHEEL_ITEM, position * WHEEL_ITEM, (position + 1) * WHEEL_ITEM, (position + 2) * WHEEL_ITEM];
         const opacity = reduced ? (position === index ? 1 : 0.35) : scrollY.interpolate({ inputRange: range, outputRange: [0.18, 0.42, 1, 0.42, 0.18], extrapolate: 'clamp' });
         const scale = reduced ? 1 : scrollY.interpolate({ inputRange: range, outputRange: [0.86, 0.93, 1, 0.93, 0.86], extrapolate: 'clamp' });
-        return <Animated.View key={item} style={{ height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center', opacity, transform: [{ scale }] }}>
-          <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 22, fontVariant: ['tabular-nums'] }}>{item}</Text>
+        return <Animated.View key={keyOf ? keyOf(item, position) : item} style={{ height: WHEEL_ITEM, alignItems: 'center', justifyContent: 'center', opacity, transform: [{ scale }] }}>
+          {rawFontFamily
+            ? <NativeText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.3} style={{ color: p.text, fontFamily: rawFontFamily, fontSize, fontVariant: ['tabular-nums'] }}>{item}</NativeText>
+            : <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize, fontVariant: ['tabular-nums'] }}>{item}</Text>}
         </Animated.View>;
       })}
     </Animated.ScrollView>

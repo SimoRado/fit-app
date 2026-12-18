@@ -15,6 +15,7 @@ import { repo } from '../data/db';
 import { useApp } from '../state/app';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
+import { exerciseDisplayName } from '../data/exercisePresentation';
 import { Button, Field, Page, confirm, message, notify } from '../ui/components';
 import { fonts } from '../ui/theme';
 import { useReducedMotion } from '../ui/motion';
@@ -75,7 +76,7 @@ export default function RoutineForm() {
   }, [id, profile?.id]);
   useEffect(() => { if (leaving) router.back(); }, [leaving]);
 
-  const names = useMemo(() => new Map(exercises.map(exercise => [exercise.id, exercise.name])), [exercises]);
+  const names = useMemo(() => new Map(exercises.map(exercise => [exercise.id, exerciseDisplayName(exercise, language)])), [exercises, language]);
   const metrics = useMemo(() => new Map(exercises.map(exercise => [exercise.id, exercise.metric])), [exercises]);
   const dirty = loaded && !sameRoutineDraft(draft, baseline);
   usePreventRemove(dirty && !leaving && !discarded, ({ repeat }) => {

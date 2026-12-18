@@ -173,16 +173,18 @@ describe('theme tokens for skeletons and Home shortcuts', () => {
     expect(getAppearancePalette('shore', 'volt').orbIcon).toBe('#1D2E8F');
   });
 
-  it('uses one shared shortcut layout with theme-driven colours and unchanged routes', () => {
+  it('links every Home card to its existing destination', () => {
     const home = source('src/app/(tabs)/index.tsx');
-    const shortcut = home.slice(home.indexOf('function Shortcut('), home.indexOf('/** `.nx`'));
-    expect(shortcut).not.toContain("p.style === 'volt'");
-    expect(shortcut).not.toContain('rgba(126,48,225');
-    expect(shortcut).toContain('width: 54, height: 54, borderRadius: 27');
-    expect(shortcut).toContain('boxShadow: `inset 0px 0px 0px 1.5px ${p.orbRing}, ${p.orbGlow}`');
-    for (const [title, route] of [['Nutrition', 'nutrition'], ['Train', 'workouts'], ['Habits', 'habits'], ['Progress', 'progress']]) {
-      expect(home).toContain(`title="${title}" onPress={() => router.push('/(tabs)/${route}')}`);
+    for (const route of ['/(tabs)/workouts', '/(tabs)/habits', '/(tabs)/nutrition', '/motivation', '/weight']) {
+      expect(home).toContain(`router.push('${route}')`);
     }
+    // The workout card only navigates: it never starts a session or touches the schedule.
+    const workoutCard = home.slice(home.indexOf('function WorkoutCard('), home.indexOf('/** Habits summary card'));
+    expect(workoutCard).not.toMatch(/issueWorkoutLaunchIntent|workout-form|saveTrainingSchedule|setRestDay/);
+    expect(home).not.toContain('issueWorkoutLaunchIntent');
+    // Habit actions are siblings of the row's navigation press target, never nested inside it.
+    const preview = home.slice(home.indexOf('function HabitPreview('), home.indexOf('function OverallDayCard('));
+    expect(preview).toMatch(/<\/Pressable>\s*\{complete/);
   });
 });
 

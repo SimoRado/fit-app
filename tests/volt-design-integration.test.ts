@@ -15,8 +15,8 @@ describe('Volt prototype tokens', () => {
     expect([shore.c8, shore.c8Line, shore.soft1, shore.soft2]).toEqual(['#FFFFFF', '#ECE3F8', '#F1EBFC', '#FBE4FB']);
     expect([shore.hsRim, shore.hsTrack, shore.hsIb, shore.hsIc]).toEqual(['#E6D6FA', '#FFFFFF', '#E26EE5', '#7E30E1']);
     expect([shore.mc1, shore.mc2, shore.mc3]).toEqual(['#F1EBFC', '#FBE4FB', '#F3E9FE']);
-    // --lt-candy: linear-gradient(135deg,#7E30E1 0%,#B04FE4 55%,#E26EE5 100%)
-    expect(shore.candy.map(stop => [stop.offset, stop.color])).toEqual([[0, '#7E30E1'], [0.55, '#B04FE4'], [1, '#E26EE5']]);
+    // Lotus surfaces are solid now: the candy accent is the violet anchor alone (no gradient).
+    expect(new Set(shore.candy.map(stop => stop.color))).toEqual(new Set(['#7E30E1']));
     expect(shore.navActiveIcon).toBe('#FFFFFF');
   });
 
@@ -27,7 +27,7 @@ describe('Volt prototype tokens', () => {
     expect([abyss.g1, abyss.g2, abyss.plInk]).toEqual(['#E26EE5', '#B04FE4', '#2A0950']);
     expect(abyss.c8).toBe('#1C0B30');
     expect(abyss.navActiveBackground).toBe('#E26EE5');
-    expect(abyss.candy.map(stop => stop.color)).toEqual(['#E26EE5', '#B887F5']);
+    expect(new Set(abyss.candy.map(stop => stop.color))).toEqual(new Set(['#E26EE5']));
   });
 
   it('does not reintroduce colors from earlier prototype concepts', () => {
@@ -95,8 +95,10 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(home).toContain('nutritionTarget(selectedDay)');
     expect(home).toContain('repo.openWorkoutSession(profile.id)');
     expect(home).toContain('<SquareRings');
-    expect(home).toContain('<FoodSheet');
-    expect(home).not.toMatch(/Mohamed|1,411|2,300|12 day streak/);
+    expect(home).toContain('repo.weights()');
+    expect(home).toContain('overallProgressRange(account, weekStart, end)');
+    // Mockup values are never shipped.
+    expect(home).not.toMatch(/Mohamed|1,411|2,300|12 day streak|74%|84 kg|-3\.1|1,079|2,280/);
   });
 
   it('Nutrition keeps the food sheet, targets and catalog preparation', () => {
@@ -107,13 +109,15 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(nutrition).toContain('<Horseshoe');
   });
 
-  it('Home and Nutrition use the same fixed FoodSheet layout and retain Home context', () => {
+  it('Home keeps nutrition as a summary that opens the Nutrition tab (food logging stays there)', () => {
     const home = source('src/app/(tabs)/index.tsx');
     const nutrition = source('src/app/(tabs)/nutrition.tsx');
-    expect(home).toContain('<BottomSheet layout="fixed" visible={foodOpen} title="Add food"');
+    expect(home).not.toContain('<FoodSheet');
     expect(nutrition).toContain('<BottomSheet layout="fixed" visible={sheet === \'food\'}');
-    expect(home).toContain('meal={nextMeal} day={selectedDay}');
-    expect(home).toContain('onSaved={() => changed()}');
+    expect(home).toContain("onPress={() => router.push('/(tabs)/nutrition')}");
+    // Summary only: no macro rows or boxes on Home.
+    const card = home.slice(home.indexOf('function NutritionCard('), home.indexOf('function Stat('));
+    expect(card).not.toMatch(/Protein|Carbs|Fat|MacroChip/);
   });
 
   it('Train keeps routine start, the in-progress session and rest days', () => {

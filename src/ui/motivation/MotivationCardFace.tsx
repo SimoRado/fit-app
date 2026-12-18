@@ -30,7 +30,10 @@ export function CardBackdrop({ width, height }: { width: number; height: number 
         <Circle cx={3} cy={3} r={1.05} fill={light ? 'rgba(126,48,225,0.17)' : 'rgba(185,138,240,0.16)'}/>
       </Pattern>
     </Defs>
-    <Rect x={0} y={0} width={width} height={height} fill={`url(#g${id})`}/>
+    {/* Lotus: one flat palette tint instead of the corner glow gradient. Volt keeps its glow. */}
+    {p.style === 'lotus'
+      ? <Rect x={0} y={0} width={width} height={height} fill={light ? brand.mist : brand.lavender} fillOpacity={light ? 0.7 : 0.08}/>
+      : <Rect x={0} y={0} width={width} height={height} fill={`url(#g${id})`}/>}
     <Rect x={0} y={0} width={width} height={height} fill={`url(#d${id})`}/>
   </Svg>;
 }

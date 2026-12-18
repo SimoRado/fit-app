@@ -1,6 +1,6 @@
 import { animationValue } from '../../ui/animationValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, useWindowDimensions, View } from 'react-native';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,14 +9,12 @@ import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTi
 import { PRESS_IN_DURATION_MS, PRESS_OUT_DURATION_MS, TAB_SELECTION_DURATION_MS } from '../../core/pressMotion';
 import { useApp } from '../../state/app';
 import { Key, t } from '../../core/i18n';
-import { fonts, radii } from '../../ui/theme';
+import { fonts } from '../../ui/theme';
 import { useVoltTheme } from '../../ui/VoltThemeProvider';
 import { primaryTabRoutes, secondaryTabRoutes } from '../../core/voltNavigation';
 import { markTabPhase, markTabPress } from '../../core/perf';
 import { useReducedMotion } from '../../ui/motion';
-import { candyStyle } from '../../ui/LotusArt';
-import type { Palette } from '../../ui/theme';
-import { tabBarLayout, type TabBarLayout } from '../../core/tabBarLayout';
+import { TAB_BAR_BOTTOM_GAP, TAB_MIN_TOUCH, tabBarLayout, type TabBarLayout } from '../../core/tabBarLayout';
 import { reconcileCoveredTab, selectedTabKey, shouldNavigateTab } from '../../core/tabSelection';
 import { TabTransitionCover, type TabName } from '../../ui/TabTransitionCover';
 import { setTabTransition, tabEntranceOffset } from '../../core/tabTransition';
@@ -29,36 +27,33 @@ const items: Record<string, { label: Key; icon: React.ComponentProps<typeof Ioni
   progress: { label: 'progress', icon: 'bar-chart-outline' },
 };
 
-function AnimatedTab({ title, icon, selected, layout, palette, activeText, activeIcon, inactiveText, onPress, onLongPress }: { title: string; icon: React.ComponentProps<typeof Ionicons>['name']; selected: boolean; layout: TabBarLayout; palette: Readonly<Palette>; activeText: string; activeIcon: string; inactiveText: string; onPress: () => void; onLongPress: () => void }) {
+/**
+ * One tab of the dark bar: icon above label, always visible. Selection is colour (bright vs muted) plus a
+ * small accent dot under the label; the dot fades/scales in on the UI thread. Widths never animate, so a
+ * tab press cannot shift its neighbours.
+ */
+function AnimatedTab({ title, icon, selected, layout, onColor, offColor, dotColor, onPress, onLongPress }: { title: string; icon: React.ComponentProps<typeof Ionicons>['name']; selected: boolean; layout: TabBarLayout; onColor: string; offColor: string; dotColor: string; onPress: () => void; onLongPress: () => void }) {
   const progress = useSharedValue(selected ? 1 : 0);
   const pressed = useSharedValue(1);
   const reduced = useReducedMotion();
   useEffect(() => {
     progress.value = reduced ? (selected ? 1 : 0) : withTiming(selected ? 1 : 0, { duration: TAB_SELECTION_DURATION_MS, easing: Easing.out(Easing.cubic) });
   }, [progress, reduced, selected]);
-  const { inactiveWidth, activeWidth, labelMaxWidth, iconSize, fontSize } = layout;
-  const tabStyle = useAnimatedStyle(() => ({
-    width: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [inactiveWidth, activeWidth]),
-    gap: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 6]),
-    transform: [{ scale: animationValue(pressed, 1) }],
-  }));
-  // Lotus `.tabs .tab.on`: the candy gradient pill fades in under the icon and label.
-  const fillStyle = useAnimatedStyle(() => ({ opacity: animationValue(progress, selected ? 1 : 0) }));
-  const labelStyle = useAnimatedStyle(() => ({
+  const { tabWidth, labelMaxWidth, iconSize, fontSize } = layout;
+  const tabStyle = useAnimatedStyle(() => ({ transform: [{ scale: animationValue(pressed, 1) }] }));
+  const dotStyle = useAnimatedStyle(() => ({
     opacity: animationValue(progress, selected ? 1 : 0),
-    maxWidth: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, labelMaxWidth]),
-    // Space between the icon and the selected label; collapses with the label.
-    marginStart: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0, 7]),
-    transform: [{ translateX: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [-5, 0]) }],
+    transform: [{ scale: interpolate(animationValue(progress, selected ? 1 : 0), [0, 1], [0.4, 1]) }],
   }));
-  return <Animated.View style={[{ height: '100%', borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }, selected ? { boxShadow: `0px 8px 20px -6px ${palette.candyGlow}` } : null, tabStyle]}>
-    <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: radii.pill }, candyStyle(palette, 'none'), fillStyle]}/>
+  const color = selected ? onColor : offColor;
+  return <Animated.View style={[{ width: tabWidth, height: '100%' }, tabStyle]}>
     <Pressable accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={title} onPress={onPress} onLongPress={onLongPress}
-      onPressIn={() => { pressed.set(reduced ? 1 : withTiming(0.98, { duration: PRESS_IN_DURATION_MS, easing: Easing.out(Easing.quad) })); }}
+      onPressIn={() => { pressed.set(reduced ? 1 : withTiming(0.96, { duration: PRESS_IN_DURATION_MS, easing: Easing.out(Easing.quad) })); }}
       onPressOut={() => { pressed.set(reduced ? 1 : withTiming(1, { duration: PRESS_OUT_DURATION_MS, easing: Easing.out(Easing.quad) })); }}
-      style={{ width: '100%', height: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={icon} size={iconSize} color={selected ? activeIcon : inactiveText}/>
-      <Animated.Text numberOfLines={1} style={[{ color: selected ? activeText : inactiveText, fontFamily: fonts.bold, fontSize, includeFontPadding: false, overflow: 'hidden' }, labelStyle]}>{title}</Animated.Text>
+      style={{ width: '100%', height: '100%', minHeight: TAB_MIN_TOUCH, alignItems: 'center', justifyContent: 'center', gap: 3, paddingTop: 2 }}>
+      <Ionicons name={icon} size={iconSize} color={color}/>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ maxWidth: labelMaxWidth, color, fontFamily: fonts.bold, fontSize, lineHeight: Math.round(fontSize * 1.25), includeFontPadding: false, textAlign: 'center' }}>{title}</Text>
+      <Animated.View pointerEvents="none" style={[{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: dotColor }, dotStyle]}/>
     </Pressable>
   </Animated.View>;
 }
@@ -107,16 +102,17 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   // transformed PageReveal ancestor; Android also uses elevation for parity.
   return <>
     {covered && <TabTransitionCover route={covered.name}/>}
-    <View style={{ position: 'absolute', zIndex: 20, elevation: 20, bottom: 12 + insets.bottom, left: layout.left, width: layout.width, height: layout.height, padding: layout.padding, borderRadius: layout.radius, backgroundColor: palette.navBackground, borderWidth: light && palette.style === 'lotus' ? 0 : 1,  borderColor: light ? 'rgba(11,20,70,0.05)' : 'rgba(255,255,255,0.07)',
-    // Lotus `.tabs`: 0 12px 32px rgba(42,9,80,.14), 0 0 0 1px rgba(42,9,80,.04), 0 22px 46px -10px rgba(185,138,240,.55)
-    boxShadow: palette.style === 'volt' ? (light ? '0px 10px 26px rgba(11,20,70,0.14)' : '0px 10px 26px rgba(0,0,0,0.55)') : light ? '0px 12px 32px rgba(42,9,80,0.14), 0px 0px 0px 1px rgba(42,9,80,0.04), 0px 22px 46px -10px rgba(185,138,240,0.55)' : '0px 12px 32px rgba(0,0,0,0.55), 0px 18px 40px -14px rgba(226,110,229,0.25)' }}>
-    <View style={{ flex: 1, flexDirection: language === 'ar' ? 'row-reverse' : 'row', gap: layout.gap }}>
+    {/* Dark bar in every appearance (deep navy for Volt, deep purple for Lotus). Stationary: it sits on
+        the bottom safe-area inset and never moves with scrolling or keyboard. */}
+    <View style={{ position: 'absolute', zIndex: 20, elevation: 20, bottom: TAB_BAR_BOTTOM_GAP + insets.bottom, left: layout.left, width: layout.width, height: layout.height, padding: layout.padding, borderRadius: layout.radius, backgroundColor: palette.navBackground, borderWidth: 1, borderColor: palette.navLine,
+    boxShadow: light ? (palette.style === 'volt' ? '0px 12px 28px rgba(11,20,70,0.28)' : '0px 12px 28px rgba(42,9,80,0.30)') : '0px 12px 30px rgba(0,0,0,0.6)' }}>
+    <View style={{ flex: 1, flexDirection: language === 'ar' ? 'row-reverse' : 'row' }}>
       {state.routes.map((route, index) => {
         const item = items[route.name];
         if (!item) return null;
         const active = selectedTabKey(committedKey, covered?.key) === route.key || (!covered && state.routes[state.index]?.name === 'profile' && route.name === 'index');
         const title = t(language, item.label);
-        return <AnimatedTab key={route.key} title={title} icon={item.icon} selected={active} layout={layout} palette={palette} activeText={palette.navActiveText} activeIcon={palette.navActiveIcon} inactiveText={palette.muted}
+        return <AnimatedTab key={route.key} title={title} icon={item.icon} selected={active} layout={layout} onColor={palette.navOn} offColor={palette.navOff} dotColor={palette.navDot}
           onPress={() => {
             const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (event.defaultPrevented || pending?.key === route.key) return;

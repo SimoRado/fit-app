@@ -27,8 +27,8 @@ describe('logical window compatibility', () => {
         const bar = tabBarLayout(width, labels);
         expect(bar.left).toBeGreaterThanOrEqual(0);
         expect(bar.left + bar.width).toBeLessThanOrEqual(width);
-        expect(bar.inactiveWidth).toBeGreaterThan(0);
-        expect(bar.activeWidth).toBeGreaterThan(0);
+        expect(bar.tabWidth).toBeGreaterThan(0);
+        expect(bar.tabWidth * labels.length).toBeLessThanOrEqual(bar.width);
       }
     }
   });

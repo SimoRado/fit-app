@@ -135,18 +135,21 @@ describe('final onboarding legal acknowledgment', () => {
   const legal = source('src/ui/LegalAgreements.tsx');
   it('sits on the final step, unchecked by default, and gates Continue', () => {
     expect(onboarding).toContain('const [legalAccepted, setLegalAccepted] = useState(false)');
-    expect(onboarding).toContain('<Card><LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/><HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/></Card>');
+    // Shown in a sheet on the final answer, before any profile is created.
+    expect(onboarding).toContain('<LegalAgreementChoice checked={legalAccepted} onChange={setLegalAccepted}/>');
+    expect(onboarding).toContain('<HealthDataSyncChoice checked={healthSyncAuthorized} onChange={setHealthSyncAuthorized}/>');
     expect(onboarding).toContain('const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false)');
-    expect(onboarding).toContain('disabled={step === 3 ? !ready : busy || ageBlocked || startingBlocked}');
-    expect(onboarding).toContain('canBeginProfile(legalAccepted, busy)');
+    expect(onboarding).toContain('<ContinueButton label="Set up Cubyfit" disabled={!ready}');
+    expect(onboarding).toContain('const ready = canBeginProfile(legalAccepted, false) && healthSyncAuthorized;');
+    expect(onboarding).toContain('if (!canBeginProfile(legalAccepted, false) || !healthSyncAuthorized) throw Error(');
   });
   it('persists versions through the existing server and local flow before creating the profile', () => {
-    const accept = onboarding.indexOf('await acceptEligibility({'), create = onboarding.indexOf('await repo.createProfile(profile)');
+    const accept = onboarding.indexOf('await withTimeout(acceptEligibility({'), create = onboarding.indexOf('await repo.createProfile(profile)');
     expect(onboarding).toContain('termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized');
     expect(accept).toBeGreaterThan(-1);
     expect(create).toBeGreaterThan(accept);
     expect(onboarding).toContain("await repo.setPreference('terms_accepted_version', TERMS_VERSION)");
-    expect(onboarding).toContain("if (birthStatus !== 'adult') return;");
+    expect(onboarding).toContain('const answered = [body !== null, adult,');
   });
   it('uses the requested copy with separate Terms and Privacy links', () => {
     expect(legal).toContain("I have read and agree to the <Text accessibilityRole=\"link\" onPress={() => openLegal(TERMS_URL)}");

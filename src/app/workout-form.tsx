@@ -24,6 +24,7 @@ import { useReducedMotion } from '../ui/motion';
 import { colors, fonts, brand } from '../ui/theme';
 import { ActionItem, CircleButton, EmptyAction, MenuItem, StatTrio, usePalette } from '../ui/voltKit';
 import { ExerciseBrowser } from '../ui/ExerciseBrowser';
+import { exerciseDisplayName } from '../data/exercisePresentation';
 import { interstitialManager } from '../services/adMob';
 import { REST_OVER_HOLD_MS, REST_PREFERENCE_KEY, adjustRestEndsAt, parseRestSeconds, restIntervalEndsAt, restoredRestEndsAt } from '../core/restTimer';
 import { consumeWorkoutLaunchIntent } from '../core/workoutLaunchIntent';
@@ -468,7 +469,7 @@ export default function WorkoutForm() {
   const totals = workoutTotals(draft.items);
   const live = draft.sessionStatus === 'running' || draft.sessionStatus === 'paused';
   const menuItem = exerciseMenu !== null ? draft.items[exerciseMenu] : undefined;
-  const nameOf = (exerciseId: string) => exercises.find(row => row.id === exerciseId)?.name ?? 'Exercise';
+  const nameOf = (exerciseId: string) => { const row = exercises.find(item => item.id === exerciseId); return row ? exerciseDisplayName(row, profile?.language) : 'Exercise'; };
 
   return <Page title={live ? '' : draft.original?.completed ? 'Edit workout' : 'Log workout'}
     headerContent={live ? <LiveTimer timer={timerState(draft)}/> : !ready && !loadError ? <SkeletonBlock width={92} height={24} radius={10}/> : undefined}
@@ -496,7 +497,7 @@ export default function WorkoutForm() {
       {draft.items.map((item, i) => {
         const exercise = exercises.find(row => row.id === item.exerciseId);
         const metric = exercise?.metric ?? 'weight_reps';
-        const name = exercise?.name ?? 'Exercise';
+        const name = exercise ? exerciseDisplayName(exercise, profile?.language) : 'Exercise';
         const doneInExercise = item.sets.filter(set => set.completed).length;
         const previousSets = previous.get(item.exerciseId);
         return <Animated.View key={item.id} entering={reduced ? undefined : FadeInDown.duration(260)} exiting={reduced ? undefined : FadeOut.duration(160)} layout={reduced ? undefined : LinearTransition.duration(240)} style={{ marginTop: 14 }}>

@@ -47,3 +47,39 @@ export function dailyProgressPercent(values: (number | null)[]) {
   const counted = values.filter((value): value is number => value !== null && Number.isFinite(value));
   return counted.length ? Math.round(counted.reduce((sum, value) => sum + Math.min(1, Math.max(0, value)), 0) / counted.length * 100) : null;
 }
+
+/**
+ * Rounded-square perimeter progress (Home week calendar). The stroke is centred on a square inset by
+ * half the stroke width, so nothing is clipped by the SVG viewport. The path starts at the top centre
+ * and runs clockwise (in screen coordinates) for every square, in every language direction.
+ */
+export function roundedSquareOutline(size: number, stroke: number, radius: number) {
+  const o = stroke / 2;
+  const side = Math.max(0, size - stroke);
+  const r = Math.max(0, Math.min(radius, side / 2));
+  const a = o, b = o + side, c = o + side / 2;
+  const f = (value: number) => Number(value.toFixed(3));
+  const d = [
+    `M${f(c)} ${f(a)}`,
+    `H${f(b - r)}`, `A${f(r)} ${f(r)} 0 0 1 ${f(b)} ${f(a + r)}`,
+    `V${f(b - r)}`, `A${f(r)} ${f(r)} 0 0 1 ${f(b - r)} ${f(b)}`,
+    `H${f(a + r)}`, `A${f(r)} ${f(r)} 0 0 1 ${f(a)} ${f(b - r)}`,
+    `V${f(a + r)}`, `A${f(r)} ${f(r)} 0 0 1 ${f(a + r)} ${f(a)}`,
+    'Z',
+  ].join('');
+  return { d, length: roundedRectLength(side, r), radius: r };
+}
+
+export type PerimeterStroke = { kind: 'none' } | { kind: 'full' } | { kind: 'partial'; dash: string };
+
+/**
+ * How much of the outline to draw. 0 (or no data) draws nothing over the track; 100% draws the closed
+ * path without a dash pattern, so there is no seam or doubled round cap where the stroke would meet itself.
+ */
+export function perimeterStroke(fraction: number | null | undefined, length: number): PerimeterStroke {
+  const value = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction as number)) : 0;
+  if (value <= 0 || length <= 0) return { kind: 'none' };
+  if (value >= 1) return { kind: 'full' };
+  const on = Number((length * value).toFixed(3));
+  return { kind: 'partial', dash: `${on} ${Number((length + 1).toFixed(3))}` };
+}

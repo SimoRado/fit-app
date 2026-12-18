@@ -1,15 +1,13 @@
 /**
- * Responsive geometry for the floating bottom tab bar, derived from the real window width.
+ * Responsive geometry for the floating dark bottom tab bar, derived from the real window width.
  *
- * Previously the bar used a fixed 12 pt inset, a fixed 54 pt height and an active pill fixed at 2.7×
- * the inactive tab, which on wide phones left the four inactive icons crowded together while the
- * active pill took far more room than its label needs. Now:
- * - side margins scale gently with the window (8–16 pt) so the bar is a little wider but never
- *   edge-to-edge, and it is centred with a maximum width on tablets;
- * - the height grows slightly on larger phones (54–60 pt) for proportion and touch comfort;
- * - the active pill is sized for the longest label in the current language (all tabs share one active
- *   width, so widths always sum exactly to the bar during the selection animation), and inactive tabs
- *   never drop below a 44 pt touch target. On very narrow screens the label truncates instead.
+ * Every tab shows its icon above its label at all times (Home reference design), so the five tabs share
+ * the inner width equally; the active tab is shown by colour and a small accent dot, never by width.
+ * - Side margins scale gently with the window (8–16 pt); the bar is centred and capped on tablets.
+ * - The height grows slightly on larger phones (60–66 pt) for two-line content and touch comfort.
+ * - One label size is shared by all tabs: as large as the longest label in the current language allows
+ *   (11.5 pt), never below 9 pt. Anything still too long truncates on screen; the full title stays in
+ *   the accessibility label.
  */
 export type TabBarLayout = {
   left: number;
@@ -17,12 +15,11 @@ export type TabBarLayout = {
   height: number;
   radius: number;
   padding: number;
-  gap: number;
-  inactiveWidth: number;
-  activeWidth: number;
+  /** Width of each tab's touch area. */
+  tabWidth: number;
   iconSize: number;
   fontSize: number;
-  /** Space left for the selected label inside the active pill. */
+  /** Room for a label inside its tab. */
   labelMaxWidth: number;
 };
 
@@ -30,9 +27,18 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 
 export const TAB_BAR_MAX_WIDTH = 560;
 export const TAB_MIN_TOUCH = 44;
-const LABEL_GAP = 7;
-const PILL_PADDING = 14; // preferred per-side padding inside the active pill
-const PILL_MIN_PADDING = 8; // what is left on compact screens before the label truncates
+export const TAB_BAR_MIN_HEIGHT = 60;
+export const TAB_BAR_MAX_HEIGHT = 66;
+/** Distance from the bottom safe-area inset to the bar. */
+export const TAB_BAR_BOTTOM_GAP = 12;
+/**
+ * Bottom padding a tab page's scroll content adds above `max(insets.bottom, 16)`, so the last card can
+ * scroll fully above the fixed bar with breathing room (bar gap + tallest bar + 26 pt).
+ */
+export const TAB_BAR_SCROLL_CLEARANCE = TAB_BAR_BOTTOM_GAP + TAB_BAR_MAX_HEIGHT + 26;
+const LABEL_SIDE_PADDING = 3;
+const MAX_FONT = 11.5;
+const MIN_FONT = 9;
 
 /** Width estimate for a single-line bold label (no layout pass needed; deliberately generous). */
 export function estimateLabelWidth(label: string, fontSize: number) {
@@ -45,24 +51,16 @@ export function tabBarLayout(windowWidth: number, labels: readonly string[]): Ta
   const margin = clamp(Math.round(safeWidth * 0.025), safeWidth < 280 ? 4 : 8, 16);
   const width = Math.min(safeWidth - margin * 2, TAB_BAR_MAX_WIDTH);
   const left = Math.round((safeWidth - width) / 2);
-  const height = clamp(Math.round(safeWidth * 0.142), 54, 60);
-  const padding = 5;
-  const gap = 4;
-  const iconSize = height >= 58 ? 21 : 20;
-  const fontSize = 12;
-  const border = 1; // hairline drawn inside the bar on most themes
-  const inner = width - padding * 2 - border * 2 - gap * (count - 1);
-  const longest = Math.max(0, ...labels.map(label => estimateLabelWidth(label, fontSize)));
-  const desired = iconSize + LABEL_GAP + longest + PILL_PADDING * 2;
-  const availableTouch = Math.max(0, inner / count);
-  const minimumTouch = Math.min(TAB_MIN_TOUCH, availableTouch);
-  const maxActive = inner - minimumTouch * (count - 1);
-  // Never narrower than ~1.8 inactive tabs (keeps it a clear pill), never starving the inactive tabs.
-  const floor = (inner / (count + 0.8)) * 1.8;
-  const activeWidth = Math.floor(clamp(Math.max(desired, floor), Math.min(floor, maxActive), maxActive));
-  const inactiveWidth = (inner - activeWidth) / Math.max(1, count - 1);
-  return {
-    left, width, height, radius: height / 2, padding, gap, inactiveWidth, activeWidth, iconSize, fontSize,
-    labelMaxWidth: Math.max(0, activeWidth - iconSize - LABEL_GAP - PILL_MIN_PADDING * 2),
-  };
+  const height = clamp(Math.round(safeWidth * 0.165), TAB_BAR_MIN_HEIGHT, TAB_BAR_MAX_HEIGHT);
+  const padding = 6;
+  const border = 1; // hairline drawn inside the bar
+  const inner = Math.max(0, width - padding * 2 - border * 2);
+  const tabWidth = inner / count;
+  const labelMaxWidth = Math.max(0, tabWidth - LABEL_SIDE_PADDING * 2);
+  const longest = Math.max(1, ...labels.map(label => Array.from(label).length));
+  // 0.56 em is a realistic average advance for the bold UI font; `estimateLabelWidth` stays generous.
+  const fitted = Math.floor((labelMaxWidth / (longest * 0.56)) * 2) / 2;
+  const fontSize = clamp(fitted, MIN_FONT, MAX_FONT);
+  const iconSize = height >= 64 ? 22 : 21;
+  return { left, width, height, radius: Math.round(height * 0.44), padding, tabWidth, iconSize, fontSize, labelMaxWidth };
 }

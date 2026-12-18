@@ -37,7 +37,12 @@ export type Palette = {
   paleBlue: string;
   ice: string;
   softLime: string;
+  /** Bottom navigation: dark surface in every appearance (deep navy for Volt, deep purple for Lotus). */
   navBackground: string;
+  /** Active tab icon/label, inactive tab icon/label, active indicator dot and hairline on the dark bar. */
+  navOn: string; navOff: string; navDot: string; navLine: string;
+  /** Home calorie bar and legend, per meal. */
+  mealBreakfast: string; mealLunch: string; mealDinner: string; mealSnacks: string;
   navActiveBackground: string;
   navActiveText: string;
   navActiveIcon: string;
@@ -114,12 +119,14 @@ export function alpha(hex: string, opacity: number) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${opacity})`;
 }
 
-const candyLight: GradientStops = [{ offset: 0, color: '#7E30E1' }, { offset: 0.55, color: '#B04FE4' }, { offset: 1, color: '#E26EE5' }];
-const candyDark: GradientStops = [{ offset: 0, color: '#E26EE5' }, { offset: 1, color: '#B887F5' }];
+const solid = (color: string, opacity?: number): GradientStops => [{ offset: 0, color, opacity }, { offset: 1, color, opacity }];
+// Lotus surfaces are solid (no decorative gradients): the candy accent is the palette's violet (Light) / orchid (Dark).
+// The Progress weight card keeps its `hero` gradient — the single approved exception.
+const candyLight: GradientStops = solid('#7E30E1');
+const candyDark: GradientStops = solid('#E26EE5');
 // `linear-gradient(140deg,#49108B 0%,#7E30E1 55%,#E26EE5 115%)`: the 100% colour is interpolated (#C95EE4).
 const hero: GradientStops = [{ offset: 0, color: '#49108B' }, { offset: 0.55, color: '#7E30E1' }, { offset: 1, color: '#C95EE4' }];
 
-const solid = (color: string, opacity?: number): GradientStops => [{ offset: 0, color, opacity }, { offset: 1, color, opacity }];
 
 const palettes: Record<Style, Record<Appearance, Palette>> = {
   // Original Cubyfit Volt (navy, sky and volt), restored verbatim from commit a17d83b.
@@ -137,7 +144,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#1D2E8F', accentButtonBorder: '#172575', accentChipBorder: '#172575', brightButtonBorder: '#A9C500', accentText: '#FFFFFF', accentInk: '#0B1446', titleAccent: '#1D2E8F', danger: '#B42318', dangerText: '#FFFFFF',
       border: '#E3ECF8', borderStrong: '#CCDAEE', line3: '#8796B8',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#EEF6FF', softLime: '#F6FFC2',
-      navBackground: '#FFFFFF', navActiveBackground: '#1D2E8F', navActiveText: '#FFFFFF', navActiveIcon: '#DFFF1F', softLimeText: '#0B1446',
+      navBackground: '#101C5E', navOn: '#FFFFFF', navOff: '#AEB8E2', navDot: '#DFFF1F', navLine: 'rgba(255,255,255,0.06)', mealBreakfast: '#1D2E8F', mealLunch: '#2F8CFF', mealDinner: '#5ED3F3', mealSnacks: '#C8EB00', navActiveBackground: '#1D2E8F', navActiveText: '#FFFFFF', navActiveIcon: '#DFFF1F', softLimeText: '#0B1446',
       chartTrack: '#E3ECFA', surfaceWarm: '#F6FFC2',
       q1: '#1D2E8F', q2: '#9CCBFF', q3: '#DFFF1F', qTrack: '#EEF6FF', qCore: '#F5F9FF',
       c8: '#FFFFFF', c8Line: '#E4EEFB', soft1: '#EEF6FF', soft2: '#F6FFC2', chipBg: '#F6FFC2', chipFg: '#1D2E8F',
@@ -162,7 +169,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#9CCBFF', accentButtonBorder: '#A9C500', accentChipBorder: '#78A9D9', brightButtonBorder: '#A9C500', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
       border: '#151B30', borderStrong: '#252D4A', line3: '#454F75',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#1E2642', softLime: 'rgba(223,255,31,0.1)',
-      navBackground: '#0B0E1A', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
+      navBackground: '#101A52', navOn: '#FFFFFF', navOff: '#AAB4DE', navDot: '#DFFF1F', navLine: 'rgba(255,255,255,0.10)', mealBreakfast: '#9CCBFF', mealLunch: '#3D8BFF', mealDinner: '#6FE0F5', mealSnacks: '#DFFF1F', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
       chartTrack: 'rgba(255,255,255,0.08)', surfaceWarm: 'rgba(223,255,31,0.1)',
       q1: '#DFFF1F', q2: '#9CCBFF', q3: '#C9E3FF', qTrack: 'rgba(255,255,255,0.08)', qCore: 'rgba(255,255,255,0.03)',
       c8: '#0B0E1A', c8Line: 'rgba(255,255,255,0.06)', soft1: 'rgba(156,203,255,0.12)', soft2: 'rgba(223,255,31,0.1)', chipBg: 'rgba(223,255,31,0.14)', chipFg: '#DFFF1F',
@@ -188,7 +195,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#9CCBFF', accentButtonBorder: '#A9C500', accentChipBorder: '#78A9D9', brightButtonBorder: '#A9C500', accentText: '#0B1446', accentInk: '#0B1446', titleAccent: '#DFFF1F', danger: '#FF8A8A', dangerText: '#0B1446',
       border: '#1B2350', borderStrong: '#2A3470', line3: '#4B5594',
       lime: '#DFFF1F', blue: '#9CCBFF', paleBlue: '#C9E3FF', ice: '#1A2350', softLime: 'rgba(223,255,31,0.12)',
-      navBackground: '#121A3D', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
+      navBackground: '#1B2768', navOn: '#FFFFFF', navOff: '#B0BAE4', navDot: '#DFFF1F', navLine: 'rgba(255,255,255,0.10)', mealBreakfast: '#9CCBFF', mealLunch: '#4D8DFF', mealDinner: '#6FE0F5', mealSnacks: '#DFFF1F', navActiveBackground: '#DFFF1F', navActiveText: '#0B1446',
       chartTrack: 'rgba(255,255,255,0.1)', surfaceWarm: 'rgba(223,255,31,0.12)',
       q1: '#DFFF1F', q2: '#9CCBFF', q3: '#C9E3FF', qTrack: 'rgba(255,255,255,0.08)', qCore: 'rgba(255,255,255,0.03)',
       c8: '#121A3D', c8Line: 'rgba(255,255,255,0.06)', soft1: 'rgba(156,203,255,0.12)', soft2: 'rgba(223,255,31,0.1)', chipBg: 'rgba(223,255,31,0.14)', chipFg: '#DFFF1F',
@@ -212,7 +219,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#7E30E1', accentButtonBorder: '#6825C1', accentChipBorder: '#6825C1', brightButtonBorder: '#BC50C1', accentText: '#FFFFFF', accentInk: '#2A0950', titleAccent: '#7E30E1', danger: '#B42318', dangerText: '#FFFFFF', dangerSoft: '#FDECEA',
       border: '#ECE4F8', borderStrong: '#DAD5E9', line3: '#9990B4',
       lime: '#E26EE5', blue: '#B98AF0', paleBlue: '#E6D6FA', ice: '#F1EBFC', softLime: '#FBE4FB',
-      navBackground: '#FFFFFF', navActiveBackground: '#7E30E1', navActiveText: '#FFFFFF', navActiveIcon: '#FFFFFF', softLimeText: '#2A0950',
+      navBackground: '#2E0C58', navOn: '#FFFFFF', navOff: '#CDBBEA', navDot: '#E26EE5', navLine: 'rgba(255,255,255,0.06)', mealBreakfast: '#49108B', mealLunch: '#7E30E1', mealDinner: '#B98AF0', mealSnacks: '#E26EE5', navActiveBackground: '#7E30E1', navActiveText: '#FFFFFF', navActiveIcon: '#FFFFFF', softLimeText: '#2A0950',
       chartTrack: '#ECE9F8', surfaceWarm: '#FBE4FB',
       q1: '#7E30E1', q2: '#B98AF0', q3: '#E26EE5', qTrack: '#F1EBFC', qCore: '#F3F8FF',
       c8: '#FFFFFF', c8Line: '#ECE3F8', soft1: '#F1EBFC', soft2: '#FBE4FB', chipBg: '#FBE4FB', chipFg: '#7E30E1',
@@ -225,10 +232,10 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       heroCard: '#7E30E1', navShadow: '#2A0950',
       candy: candyLight, pill: candyLight, pillAngle: 135, candyInk: '#FFFFFF', candyGlow: 'rgba(126,48,225,0.34)',
       hero, heroShadow: '#49108B',
-      chipStops: [{ offset: 0, color: '#FBE4FB' }, { offset: 1, color: '#EFE3FD' }], chipInk: '#49108B',
+      chipStops: solid('#FBE4FB'), chipInk: '#49108B',
       orbFrom: '#FFFFFF', orbTo: '#F1E6FD', orbRing: '#E26EE5', orbIcon: '#7E30E1', orbGlow: '0px 8px 18px -10px rgba(126,48,225,0.5)', skeleton: '#EFE8F8',
       cardShadow: '#49108B',
-      glowA: 'rgba(226,110,229,0.16)', glowB: 'rgba(126,48,225,0.09)',
+      glowA: 'transparent', glowB: 'transparent',
       chartFill: '#9D87D1',
       sun: '#E26EE5', coral: '#B98AF0', lilac: '#E6D6FA', mint: '#FBE4FB', sky: '#F1EBFC', ink: '#2A0950',
     },
@@ -239,7 +246,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#E9A2EC', accentButtonBorder: '#BC50C1', accentChipBorder: '#C879CD', brightButtonBorder: '#BC50C1', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
       border: '#2A1347', borderStrong: '#3B1D60', line3: '#6B4D93',
       lime: '#E26EE5', blue: '#C69BFF', paleBlue: '#E9C6FA', ice: '#311654', softLime: 'rgba(226,110,229,0.1)',
-      navBackground: '#1C0B30', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',
+      navBackground: '#33125C', navOn: '#FFFFFF', navOff: '#D2C1EC', navDot: '#E26EE5', navLine: 'rgba(255,255,255,0.10)', mealBreakfast: '#C69BFF', mealLunch: '#9A5CF2', mealDinner: '#E9C6FA', mealSnacks: '#E26EE5', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',
       chartTrack: 'rgba(255,255,255,0.08)', surfaceWarm: 'rgba(226,110,229,0.1)',
       q1: '#E26EE5', q2: '#C69BFF', q3: '#E9C6FA', qTrack: 'rgba(255,255,255,0.08)', qCore: 'rgba(255,255,255,0.03)',
       c8: '#1C0B30', c8Line: 'rgba(243,248,255,0.06)', soft1: 'rgba(198,155,255,0.12)', soft2: 'rgba(226,110,229,0.1)', chipBg: 'rgba(226,110,229,0.14)', chipFg: '#F3B6F5',
@@ -252,10 +259,10 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       heroCard: '#49108B', navShadow: '#000000',
       candy: candyDark, pill: candyDark, pillAngle: 135, candyInk: '#2A0950', candyGlow: 'rgba(226,110,229,0.36)',
       hero, heroShadow: '#E26EE5',
-      chipStops: [{ offset: 0, color: '#E26EE5', opacity: 0.14 }, { offset: 1, color: '#E26EE5', opacity: 0.14 }], chipInk: '#F3B6F5',
+      chipStops: solid('#E26EE5', 0.14), chipInk: '#F3B6F5',
       orbFrom: '#33175A', orbTo: '#1C0B30', orbRing: '#E26EE5', orbIcon: '#F3B6F5', orbGlow: '0px 0px 16px -4px rgba(226,110,229,0.45)', skeleton: '#291641',
       cardShadow: '#000000',
-      glowA: 'rgba(226,110,229,0.20)', glowB: 'rgba(126,48,225,0.26)',
+      glowA: 'transparent', glowB: 'transparent',
       chartFill: '#C69BFF',
       sun: '#E26EE5', coral: '#C69BFF', lilac: '#311654', mint: '#C69BFF', sky: '#261041', ink: '#F3F8FF',
     },
@@ -268,7 +275,7 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       accent: '#B98AF0', accentButtonBorder: '#BC50C1', accentChipBorder: '#936AC9', brightButtonBorder: '#BC50C1', accentText: '#2A0950', accentInk: '#2A0950', titleAccent: '#E26EE5', danger: '#FF8A8A', dangerText: '#2A0950', dangerSoft: 'rgba(255,138,138,0.12)',
       border: '#2C1E4A', borderStrong: '#412D67', line3: '#624D8D',
       lime: '#E26EE5', blue: '#B98AF0', paleBlue: '#E6D6FA', ice: '#2C1E49', softLime: 'rgba(226,110,229,0.12)',
-      navBackground: '#211638', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',
+      navBackground: '#3A2163', navOn: '#FFFFFF', navOff: '#D3C5EC', navDot: '#E26EE5', navLine: 'rgba(255,255,255,0.10)', mealBreakfast: '#B98AF0', mealLunch: '#9A5CF2', mealDinner: '#E6D6FA', mealSnacks: '#E26EE5', navActiveBackground: '#E26EE5', navActiveText: '#2A0950', navActiveIcon: '#2A0950', softLimeText: '#E26EE5',
       chartTrack: 'rgba(255,255,255,0.1)', surfaceWarm: 'rgba(226,110,229,0.12)',
       q1: '#E26EE5', q2: '#B98AF0', q3: '#E6D6FA', qTrack: 'rgba(255,255,255,0.08)', qCore: 'rgba(255,255,255,0.03)',
       c8: '#211638', c8Line: 'rgba(255,255,255,0.06)', soft1: 'rgba(185,138,240,0.12)', soft2: 'rgba(226,110,229,0.1)', chipBg: 'rgba(226,110,229,0.14)', chipFg: '#E26EE5',
@@ -281,10 +288,10 @@ const palettes: Record<Style, Record<Appearance, Palette>> = {
       heroCard: '#7E30E1', navShadow: '#000000',
       candy: candyDark, pill: candyDark, pillAngle: 135, candyInk: '#2A0950', candyGlow: 'rgba(226,110,229,0.36)',
       hero, heroShadow: '#E26EE5',
-      chipStops: [{ offset: 0, color: '#E26EE5', opacity: 0.14 }, { offset: 1, color: '#E26EE5', opacity: 0.14 }], chipInk: '#F3B6F5',
+      chipStops: solid('#E26EE5', 0.14), chipInk: '#F3B6F5',
       orbFrom: '#33175A', orbTo: '#211638', orbRing: '#E26EE5', orbIcon: '#F3B6F5', orbGlow: '0px 0px 16px -4px rgba(226,110,229,0.45)', skeleton: '#30214B',
       cardShadow: '#000000',
-      glowA: 'rgba(226,110,229,0.20)', glowB: 'rgba(126,48,225,0.26)',
+      glowA: 'transparent', glowB: 'transparent',
       chartFill: '#B98AF0',
       sun: '#E26EE5', coral: '#B98AF0', lilac: '#2C1E49', mint: '#B98AF0', sky: '#2C1E49', ink: '#F1EBFC',
     },

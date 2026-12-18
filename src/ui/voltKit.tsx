@@ -15,7 +15,7 @@ import { MotionPressable, TapPressable as Pressable } from './MotionPressable';
 import { useReducedMotion } from './motion';
 import { MOTION } from '../core/pressMotion';
 import { easing, fonts, type Palette, brand } from './theme';
-import { HORSESHOE, SQUARE_RINGS, horseshoeArc, horseshoeLength, ringFraction, squareRing } from '../core/voltGeometry';
+import { HORSESHOE, SQUARE_RINGS, horseshoeArc, horseshoeLength, perimeterStroke, ringFraction, roundedSquareOutline, squareRing } from '../core/voltGeometry';
 import { useVoltTheme } from './VoltThemeProvider';
 import { candyStyle, linearGradient } from './LotusArt';
 
@@ -36,10 +36,8 @@ export function useEntering(index = 0) {
 export function cardShadow(palette: Readonly<Palette>): ViewStyle {
   // Volt (original): bordered card with a faint navy shadow on Shore, flat on the dark appearances.
   if (palette.style === 'volt') return palette.light ? { boxShadow: '0px 6px 14px rgba(11,20,70,0.05)' } : {};
-  return palette.light
-    // Lotus `.card8`: borderless with a soft violet drop shadow; Abyss gets a faint violet wash.
-    ? { boxShadow: '0px 1px 2px rgba(73,16,139,0.04), 0px 12px 30px -14px rgba(73,16,139,0.16)' }
-    : { backgroundImage: 'linear-gradient(160deg, rgba(126,48,225,0.10), transparent 60%)' };
+  // Lotus `.card8`: borderless with a soft violet drop shadow in Light; solid card surface in Dark (no gradient wash).
+  return palette.light ? { boxShadow: '0px 1px 2px rgba(73,16,139,0.04), 0px 12px 30px -14px rgba(73,16,139,0.16)' } : {};
 }
 
 /** `.card8` — the primary Volt surface. */
@@ -178,6 +176,21 @@ export function SquareRings({ values, size = 128, accessibilityLabel }: { values
   </View>;
 }
 
+/**
+ * Single rounded-square perimeter progress (Home week calendar). The centre stays empty: callers put
+ * the date, value and selection state in the accessibility label of the surrounding control.
+ * Static by design — seven of these render in one card and none needs a per-frame animation.
+ */
+export function RoundedSquareProgress({ value, size, stroke = 3.5, radius, color, track }: { value: number | null; size: number; stroke?: number; radius?: number; color: string; track: string }) {
+  const outline = roundedSquareOutline(size, stroke, radius ?? size * 0.3);
+  const line = perimeterStroke(value, outline.length);
+  return <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none">
+    <Path d={outline.d} fill="none" stroke={track} strokeWidth={stroke} strokeLinejoin="round"/>
+    {line.kind === 'full' && <Path d={outline.d} fill="none" stroke={color} strokeWidth={stroke} strokeLinejoin="round"/>}
+    {line.kind === 'partial' && <Path d={outline.d} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={line.dash}/>}
+  </Svg>;
+}
+
 /** `Horseshoe` — 240° calorie gauge with dotted inner rail and a moving percent badge. */
 /** Number that tweens to `value` (JS-side, re-renders only itself). Ends exactly on `value`. */
 export function CountUp({ value, format, duration = 700 }: { value: number; format: (value: number) => string; duration?: number }) {
@@ -227,7 +240,8 @@ export function Horseshoe({ value, big, label, width = 240, percentLabel, durati
   });
   return <View style={{ width, height, alignSelf: 'center' }}>
     <Svg width={width} height={height} viewBox="0 0 240 196">
-      <Defs><LinearGradient id={id} x1="0" y1="0" x2="1" y2="0"><Stop offset="0" stopColor={p.g1}/><Stop offset="1" stopColor={p.g2}/></LinearGradient></Defs>
+      {/* Volt keeps its two-tone arc; Lotus uses one solid accent (no decorative gradients). */}
+      <Defs><LinearGradient id={id} x1="0" y1="0" x2="1" y2="0"><Stop offset="0" stopColor={p.g1}/><Stop offset="1" stopColor={p.style === 'lotus' ? p.g1 : p.g2}/></LinearGradient></Defs>
       <Path d={arc(R)} fill="none" stroke={p.hsRim} strokeWidth={36} strokeLinecap="round"/>
       <Path d={arc(R)} fill="none" stroke={p.hsTrack} strokeWidth={27} strokeLinecap="round"/>
       <AnimatedPath d={arc(R)} fill="none" stroke={`url(#${id})`} strokeWidth={25} strokeLinecap="round" strokeDasharray={`${length} ${length}`} animatedProps={arcProps}/>
