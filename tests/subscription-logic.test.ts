@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomerInfo, PurchasesOffering, PurchasesPackage } from 'react-native-purchases';
-import { activeEntitlements, CUBYFIT_PRO_ENTITLEMENT_ID, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, premiumDecision, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo } from '../src/services/subscriptionLogic';
+import { activeEntitlements, CUBYFIT_PRO_ENTITLEMENT_ID, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, premiumDecision, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, usesRevenueCatTestStore, visibleCustomerInfo } from '../src/services/subscriptionLogic';
+
+describe('RevenueCat build environment selection', () => {
+  it('keeps internal preview on Test Store and store builds on platform keys', () => {
+    expect(usesRevenueCatTestStore(true, false)).toBe(true);
+    expect(usesRevenueCatTestStore(false, true)).toBe(true);
+    expect(usesRevenueCatTestStore(false, false)).toBe(false);
+  });
+});
 
 const verified = (active: Record<string, unknown> = {}) => ({ entitlements: { verification: 'VERIFIED', active: Object.fromEntries(Object.entries(active).map(([id]) => [id, { isActive: true, verification: 'VERIFIED' }])) } }) as unknown as CustomerInfo;
 

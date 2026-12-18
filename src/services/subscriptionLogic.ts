@@ -35,6 +35,11 @@ export type RevenueCatKeyConfiguration = {
   error: string | null;
 };
 
+/** Internal preview builds use the Development EAS environment even with a release JS bundle. */
+export function usesRevenueCatTestStore(debugBuild: boolean, internalBuild: boolean): boolean {
+  return debugBuild || internalBuild;
+}
+
 /** Select and validate the public SDK key without ever exposing its value. */
 export function resolveRevenueCatApiKey(input: {
   development: boolean;

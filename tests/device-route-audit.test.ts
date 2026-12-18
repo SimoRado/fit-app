@@ -17,7 +17,7 @@ const auditedRoutes = [
   '(auth)/sign-in.tsx', '(auth)/sign-up.tsx', '(auth)/verify-email.tsx', '(auth)/welcome.tsx',
   '(tabs)/habits.tsx', '(tabs)/index.tsx', '(tabs)/nutrition.tsx', '(tabs)/profile.tsx',
   '(tabs)/progress.tsx', '(tabs)/workouts.tsx',
-  'account.tsx', 'admob-testing.tsx', 'age-hold.tsx', 'cloud-sync.tsx', 'delete-account.tsx',
+  'account.tsx', 'admob-testing.tsx', 'age-hold.tsx', 'cloud-sync.tsx', 'delete-account.tsx', 'reauthorize-sync.tsx',
   'habit-form.tsx', 'habit-history.tsx', 'index.tsx', 'legal-agreements.tsx',
   'measurement-form.tsx', 'mission-form.tsx', 'missions.tsx', 'motivation.tsx',
   'onboarding.tsx', 'paywall.tsx', 'premium-test.tsx', 'reminders.tsx',

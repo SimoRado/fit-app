@@ -44,7 +44,7 @@ export async function localProfileId() {
 
 export async function localSyncStatus() {
   const d = await db();
-  const [choice, pending, conflicts, failureCount, failures, lastCheck, baseline] = await Promise.all([
+  const [choice, pending, conflicts, failureCount, failures, lastCheck, baseline, withdrawal] = await Promise.all([
     syncChoice(),
     d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM sync_outbox WHERE conflict=0${held('kind')}`),
     d.getFirstAsync<{ n: number }>(`SELECT count(*) AS n FROM (SELECT kind,record_id FROM sync_outbox WHERE conflict=1${held('kind')} UNION SELECT kind,record_id FROM sync_conflicts)`),
@@ -52,13 +52,45 @@ export async function localSyncStatus() {
     d.getAllAsync<{ kind: string; action: string; operation_id: string; category: string; detail: string; next_retry_at: number }>(`SELECT o.kind,o.action,o.operation_id,f.category,f.detail,f.next_retry_at FROM sync_outbox o JOIN sync_failures f ON f.kind=o.kind AND f.record_id=o.record_id AND f.operation_id=o.operation_id ORDER BY f.next_retry_at LIMIT 5`),
     d.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='last_cloud_check'"),
     baselineComplete(),
+    localHealthSyncWithdrawalRequest(),
   ]);
-  return { choice, pending: pending?.n ?? 0, conflicts: conflicts?.n ?? 0, failureCount: failureCount?.n ?? 0, failures, lastCheck: lastCheck?.value ?? null, baseline };
+  return { choice, pending: pending?.n ?? 0, conflicts: conflicts?.n ?? 0, failureCount: failureCount?.n ?? 0, failures, lastCheck: lastCheck?.value ?? null, baseline, withdrawalRequestedAt: withdrawal };
+}
+
+/** Durable local intent. The per-account SQLite file keeps this separate across signed-in users. */
+export async function localHealthSyncWithdrawalRequest(): Promise<number | null> {
+  const row = await (await db()).getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='health_sync_withdrawal_requested_at'");
+  const requestedAt = row ? Number(row.value) : NaN;
+  return Number.isFinite(requestedAt) && requestedAt > 0 ? requestedAt : null;
+}
+
+/** Stores intent atomically without touching fitness records or queues. The network cycle is blocked separately. */
+export async function requestLocalHealthSyncWithdrawal(expectedAccount: string) {
+  if (getLocalAccount() !== expectedAccount) throw Error('Account changed before saving the withdrawal request');
+  const d = await db();
+  const requestedAt = Date.now();
+  await d.withExclusiveTransactionAsync(async tx => {
+    if (getLocalAccount() !== expectedAccount) throw Error('Account changed before saving the withdrawal request');
+    await tx.runAsync("INSERT INTO sync_meta(key,value) VALUES ('health_sync_withdrawal_requested_at',?) ON CONFLICT(key) DO NOTHING", String(requestedAt));
+  });
+  return (await localHealthSyncWithdrawalRequest()) ?? requestedAt;
+}
+
+/** Clear only after the authenticated server withdrawal has committed. */
+export async function confirmLocalHealthSyncWithdrawal(expectedAccount: string) {
+  if (getLocalAccount() !== expectedAccount) throw Error('Account changed before confirming the withdrawal request');
+  const d = await db();
+  await d.withExclusiveTransactionAsync(async tx => {
+    if (getLocalAccount() !== expectedAccount) throw Error('Account changed before confirming the withdrawal request');
+    await tx.runAsync("DELETE FROM sync_meta WHERE key='health_sync_withdrawal_requested_at'");
+  });
 }
 
 export async function activateAutomaticSync() {
   const d = await db();
   await d.withExclusiveTransactionAsync(async tx => {
+    const withdrawal = await tx.getFirstAsync<{ value: string }>("SELECT value FROM sync_meta WHERE key='health_sync_withdrawal_requested_at'");
+    if (withdrawal) throw Error('Account data authorization withdrawal is pending');
     const control = await tx.getFirstAsync<{ choice: string }>('SELECT choice FROM sync_control WHERE id=1');
     if (control?.choice === 'enabled') return;
     for (const table of syncTables) {

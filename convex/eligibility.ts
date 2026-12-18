@@ -8,7 +8,8 @@ export const current = query({ args: {}, handler: async ctx => {
   const owner = await requireAuthenticatedOwner(ctx);
   const rejected = await ctx.db.query('ageRejections').withIndex('by_owner', q => q.eq('owner', owner)).first();
   const record = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
-  return { rejected: Boolean(rejected), acceptedAt: record?.acceptedAt ?? null, termsVersion: record?.termsVersion ?? null, privacyVersion: record?.privacyVersion ?? null, healthSyncAuthorized: Boolean(record?.healthSyncAuthorizedAt), adult: record ? adultOnDay(record.birthDate, dayInZone(record.timeZone)) : false };
+  const healthSyncAuthorized = Boolean(record?.healthSyncAuthorizedAt) && record?.healthSyncAuthorizationState !== 'withdrawn';
+  return { rejected: Boolean(rejected), acceptedAt: record?.acceptedAt ?? null, termsVersion: record?.termsVersion ?? null, privacyVersion: record?.privacyVersion ?? null, healthSyncAuthorized, healthSyncAuthorizedAt: healthSyncAuthorized ? record?.healthSyncAuthorizedAt ?? null : null, healthSyncAuthorizationState: healthSyncAuthorized ? 'authorized' as const : record?.healthSyncAuthorizationState === 'withdrawn' ? 'withdrawn' as const : 'not_authorized' as const, healthSyncWithdrawnAt: record?.healthSyncWithdrawnAt ?? null, adult: record ? adultOnDay(record.birthDate, dayInZone(record.timeZone)) : false };
 } });
 
 export const reject = mutation({ args: {}, handler: async ctx => {
@@ -31,7 +32,8 @@ export const accept = mutation({ args: { birthDate: v.string(), timeZone: v.stri
   const existing = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
   if (existing && existing.birthDate !== args.birthDate) throw new Error('Contact privacy@cubyfit.app to correct your birth date');
   if (!args.healthSyncAuthorized) throw new Error('Explicit account data authorization required');
-  const data = { owner, birthDate: args.birthDate, timeZone: args.timeZone, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: Date.now(), healthSyncAuthorizedAt: existing?.healthSyncAuthorizedAt ?? Date.now() };
+  const now = Date.now();
+  const data = { owner, birthDate: args.birthDate, timeZone: args.timeZone, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: now, healthSyncAuthorizedAt: now, healthSyncAuthorizationState: 'authorized' as const, healthSyncWithdrawnAt: existing?.healthSyncWithdrawnAt };
   if (existing) await ctx.db.patch(existing._id, data);
   else await ctx.db.insert('eligibility', data);
   return { acceptedAt: data.acceptedAt, termsVersion: data.termsVersion };
@@ -44,6 +46,22 @@ export const authorizeHealthSync = mutation({ args: { authorized: v.boolean(), a
   if (await ctx.db.query('ageRejections').withIndex('by_owner', q => q.eq('owner', owner)).first()) throw Error('Account is not eligible');
   const record = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
   if (!record || !adultOnDay(record.birthDate, dayInZone(record.timeZone))) throw Error('Account eligibility must be completed first');
-  await ctx.db.patch(record._id, { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: Date.now(), healthSyncAuthorizedAt: record.healthSyncAuthorizedAt ?? Date.now() });
-  return { authorized: true as const };
+  const now = Date.now();
+  await ctx.db.patch(record._id, { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: now, healthSyncAuthorizedAt: now, healthSyncAuthorizationState: 'authorized' as const });
+  return { authorized: true as const, authorizedAt: now };
+} });
+
+/** Account owner withdraws the separate authorization used by every sync endpoint. */
+export const withdrawHealthSync = mutation({ args: { expectedSubject: v.string() }, handler: async (ctx, { expectedSubject }) => {
+  const owner = await requireAuthenticatedOwner(ctx);
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || identity.subject !== expectedSubject) throw Error('Sync account mismatch');
+  const record = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
+  if (!record) throw Error('Account eligibility must be completed first');
+  if (record.healthSyncAuthorizationState === 'withdrawn') {
+    return { withdrawn: true as const, withdrawnAt: record.healthSyncWithdrawnAt ?? null };
+  }
+  const withdrawnAt = Date.now();
+  await ctx.db.patch(record._id, { healthSyncAuthorizationState: 'withdrawn' as const, healthSyncWithdrawnAt: withdrawnAt });
+  return { withdrawn: true as const, withdrawnAt };
 } });

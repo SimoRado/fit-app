@@ -188,6 +188,37 @@ describe('durable SQLite queue', () => {
       reopened.close();
     } finally { rmSync(file, { force: true }); rmdirSync(folder); }
   });
+  it('persists an offline withdrawal ahead of queued operations without deleting local work', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'fitapp-sync-withdrawal-'));
+    const file = join(folder, 'account.db');
+    try {
+      const first = new DatabaseSync(file);
+      for (const migration of migrations) first.exec(migration);
+      first.exec("UPDATE sync_control SET choice='enabled' WHERE id=1");
+      first.prepare('INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(profile));
+      const queued = first.prepare("SELECT operation_id FROM sync_outbox WHERE kind='profile' AND record_id=?").get(profile.id) as { operation_id: string };
+      first.exec('BEGIN IMMEDIATE');
+      first.prepare("INSERT INTO sync_meta(key,value) VALUES ('health_sync_withdrawal_requested_at',?)").run(String(Date.now()));
+      first.prepare('UPDATE profile SET name=? WHERE id=?').run('Edited while withdrawal is pending', profile.id);
+      first.exec('COMMIT');
+      const latestQueued = first.prepare("SELECT operation_id FROM sync_outbox WHERE kind='profile' AND record_id=?").get(profile.id) as { operation_id: string };
+      expect(latestQueued.operation_id).not.toBe(queued.operation_id);
+      first.close();
+
+      const reopened = new DatabaseSync(file);
+      expect(reopened.prepare('SELECT choice FROM sync_control WHERE id=1').get()).toMatchObject({ choice: 'enabled' });
+      expect(reopened.prepare("SELECT value FROM sync_meta WHERE key='health_sync_withdrawal_requested_at'").get()).toMatchObject({ value: expect.any(String) });
+      expect(reopened.prepare("SELECT operation_id FROM sync_outbox WHERE kind='profile' AND record_id=?").get(profile.id)).toEqual(latestQueued);
+      expect(reopened.prepare('SELECT name FROM profile WHERE id=?').get(profile.id)).toMatchObject({ name: 'Edited while withdrawal is pending' });
+      // Confirmation clears only the request marker; queued operations remain intact on-device.
+      reopened.exec('BEGIN IMMEDIATE');
+      reopened.exec("DELETE FROM sync_meta WHERE key='health_sync_withdrawal_requested_at'");
+      reopened.exec('COMMIT');
+      expect(reopened.prepare('SELECT count(*) AS n FROM sync_outbox').get()?.n).toBe(1);
+      expect(reopened.prepare('SELECT choice FROM sync_control WHERE id=1').get()).toMatchObject({ choice: 'enabled' });
+      reopened.close();
+    } finally { rmSync(file, { force: true }); rmdirSync(folder); }
+  });
   it('keeps failure diagnostics across restart without acknowledging the operation', () => {
     const folder = mkdtempSync(join(tmpdir(), 'fitapp-sync-failure-'));
     const file = join(folder, 'account.db');

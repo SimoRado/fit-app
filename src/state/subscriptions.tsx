@@ -1,16 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/expo';
 import { AppState, Platform } from 'react-native';
+import Constants from 'expo-constants';
 import Purchases, { type CustomerInfo, type PurchasesOffering, type PurchasesPackage } from 'react-native-purchases';
 import { reportFailure } from '../core/monitoring';
-import { activeEntitlements, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, premiumDecision, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, visibleCustomerInfo, type PremiumDecision } from '../services/subscriptionLogic';
+import { activeEntitlements, customerInfoEntitlementSnapshot, hasPremium, isPurchaseCancelled, premiumDecision, resolveCubyfitEntitlementId, resolveRevenueCatApiKey, subscriptionPackages, usesRevenueCatTestStore, visibleCustomerInfo, type PremiumDecision } from '../services/subscriptionLogic';
 import { runtimeSignals } from '../core/runtime';
 import { purchaseErrorMessage } from '../services/paywallLogic';
 import { isAccountDeletionBlocked, useAccountDeletionBlocked } from '../data/deletionLifecycle';
 import { purchaseFlight } from '../services/purchaseFlight';
 
 const revenueCatKey = resolveRevenueCatApiKey({
-  development: __DEV__,
+  development: usesRevenueCatTestStore(__DEV__, Constants.expoConfig?.extra?.admob?.internalBuild === true),
   platform: Platform.OS === 'android' ? 'android' : 'ios',
   testKey: process.env.EXPO_PUBLIC_REVENUECAT_TEST_KEY,
   developmentIosKey: process.env.EXPO_PUBLIC_REVENUECAT_IOS_DEVELOPMENT_API_KEY,

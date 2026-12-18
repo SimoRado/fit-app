@@ -45,6 +45,8 @@ describe('production credential configuration', () => {
     expect(appConfig).toContain('CUBYFIT_VALIDATE_PRODUCTION_CONFIG');
     expect(appConfig).toContain("convexUrl !== 'https://different-cat-438.convex.cloud'");
     expect(appConfig).toContain("clerkPublishableKey.startsWith('pk_live_')");
+    expect(eas.build.preview?.environment).toBe('development');
+    expect(appConfig).toContain('Internal Cubyfit builds require the RevenueCat Test Store public key.');
   });
 
   it('allows EAS config discovery before its selected environment is loaded, but keeps native AdMob validation strict on a worker or explicit preflight', () => {

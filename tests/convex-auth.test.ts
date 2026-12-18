@@ -52,4 +52,41 @@ describe('Convex ownership', () => {
     await expect(user.mutation(api.eligibility.accept, base)).rejects.toThrow('not eligible');
     await expect(user.mutation(api.sync.apply, { kind: 'weights', clientId: weight.id, payload: JSON.stringify(weight), expectedRevision: 0, operationId: op(5), expectedSubject: 'user_C' })).rejects.toThrow('Adult eligibility and Terms acceptance required');
   });
+
+  it('withdraws account-wide sync, preserves cloud records, blocks stale queues, then requires fresh reauthorization', async () => {
+    const t = convexTest(schema, modules);
+    const firstDevice = t.withIdentity({ subject: 'user_withdraw', issuer: 'https://clerk.example' });
+    const secondDevice = t.withIdentity({ subject: 'user_withdraw', issuer: 'https://clerk.example' });
+    const otherAccount = t.withIdentity({ subject: 'user_other_withdraw', issuer: 'https://clerk.example' });
+    const agreement = { birthDate: profile.birth_date, timeZone: 'Africa/Casablanca', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized: true };
+    await firstDevice.mutation(api.eligibility.accept, agreement);
+    const queuedWeight = { kind: 'weights' as const, clientId: weight.id, payload: JSON.stringify(weight), expectedRevision: 0, operationId: op(80), expectedSubject: 'user_withdraw' };
+    await firstDevice.mutation(api.sync.apply, { kind: 'profile', clientId: profile.id, payload: JSON.stringify(profile), expectedRevision: 0, operationId: op(79), expectedSubject: 'user_withdraw' });
+    await firstDevice.mutation(api.sync.apply, queuedWeight);
+    const priorAuthorization = (await firstDevice.query(api.eligibility.current, {})).healthSyncAuthorizedAt!;
+
+    const withdrawal = await firstDevice.mutation(api.eligibility.withdrawHealthSync, { expectedSubject: 'user_withdraw' });
+    expect(withdrawal.withdrawn).toBe(true);
+    expect(await secondDevice.query(api.eligibility.current, {})).toMatchObject({ healthSyncAuthorized: false, healthSyncAuthorizationState: 'withdrawn', healthSyncWithdrawnAt: withdrawal.withdrawnAt });
+    await expect(otherAccount.mutation(api.eligibility.withdrawHealthSync, { expectedSubject: 'user_withdraw' })).rejects.toThrow('account mismatch');
+    await expect(secondDevice.mutation(api.sync.apply, queuedWeight)).rejects.toThrow('authorization required');
+    await expect(secondDevice.mutation(api.sync.ensureReady, { expectedSubject: 'user_withdraw' })).rejects.toThrow('authorization required');
+    await expect(secondDevice.mutation(api.sync.reserveProfileIdentity, { expectedSubject: 'user_withdraw' })).rejects.toThrow('authorization required');
+    await expect(secondDevice.query(api.sync.startSnapshot, { expectedSubject: 'user_withdraw' })).rejects.toThrow('authorization required');
+    await expect(secondDevice.query(api.sync.snapshotPage, { expectedSubject: 'user_withdraw', watermark: 2, paginationOpts: { numItems: 50, cursor: null } })).rejects.toThrow('authorization required');
+    await expect(secondDevice.query(api.sync.changes, { expectedSubject: 'user_withdraw', afterSequence: 0, watermark: 2 })).rejects.toThrow('authorization required');
+    await expect(secondDevice.query(api.sync.page, pageArgs)).rejects.toThrow('authorization required');
+    const preserved = await t.run(ctx => ctx.db.query('syncRecords').withIndex('by_owner', q => q.eq('owner', 'https://clerk.example|user_withdraw')).collect());
+    expect(preserved).toHaveLength(2);
+
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const restored = await firstDevice.mutation(api.eligibility.authorizeHealthSync, { authorized: true, agreed: true, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION });
+    const current = await secondDevice.query(api.eligibility.current, {});
+    expect(current).toMatchObject({ healthSyncAuthorized: true, healthSyncAuthorizationState: 'authorized' });
+    expect(restored.authorizedAt).toBeGreaterThan(priorAuthorization);
+    expect(current.healthSyncAuthorizedAt).toBeGreaterThan(priorAuthorization);
+    // The previously queued operation was rejected during withdrawal and becomes eligible only
+    // after the fresh, explicit server-side authorization above.
+    expect(await secondDevice.mutation(api.sync.apply, queuedWeight)).toMatchObject({ status: 'applied' });
+  });
 });

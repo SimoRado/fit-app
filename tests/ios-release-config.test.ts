@@ -27,7 +27,7 @@ describe('iOS release configuration', () => {
   it('defines development, internal, TestFlight, and store build paths', () => {
     const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8')).build;
     expect(eas.development).toMatchObject({ developmentClient: true, distribution: 'internal', environment: 'development' });
-    expect(eas.preview).toMatchObject({ distribution: 'internal', environment: 'preview' });
+    expect(eas.preview).toMatchObject({ distribution: 'internal', environment: 'development' });
     expect(eas.testflight).toMatchObject({ distribution: 'store', environment: 'production', autoIncrement: true });
     expect(eas.production).toMatchObject({ environment: 'production', autoIncrement: true });
     for (const profile of [eas.testflight, eas.production]) {

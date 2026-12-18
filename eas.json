@@ -29,7 +29,7 @@
     },
     "preview": {
       "distribution": "internal",
-      "environment": "preview",
+      "environment": "development",
       "env": {
         "CUBYFIT_ADMOB_BUILD_CHANNEL": "eas-internal",
         "EXPO_PUBLIC_CUBYFIT_ADMOB_TESTING": "true",

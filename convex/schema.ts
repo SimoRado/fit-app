@@ -8,7 +8,7 @@ const legacyOwned = { owner: v.string(), clientId: v.string(), updatedAt: v.numb
 const legacyIndexed = <T extends PropertyValidators>(fields: T) => defineTable(fields).index('by_owner', ['owner']).index('by_owner_client', ['owner', 'clientId']);
 
 export default defineSchema({
-  eligibility: defineTable({ owner: v.string(), birthDate: v.string(), timeZone: v.string(), termsVersion: v.string(), privacyVersion: v.string(), acceptedAt: v.number(), healthSyncAuthorizedAt: v.optional(v.number()) }).index('by_owner', ['owner']),
+  eligibility: defineTable({ owner: v.string(), birthDate: v.string(), timeZone: v.string(), termsVersion: v.string(), privacyVersion: v.string(), acceptedAt: v.number(), healthSyncAuthorizedAt: v.optional(v.number()), healthSyncAuthorizationState: v.optional(v.union(v.literal('authorized'), v.literal('withdrawn'))), healthSyncWithdrawnAt: v.optional(v.number()) }).index('by_owner', ['owner']),
   ageRejections: defineTable({ owner: v.string(), rejectedAt: v.number() }).index('by_owner', ['owner']),
   profiles: legacyIndexed({ ...legacyOwned, name: v.string(), birthDate: v.string(), heightCm: v.number(), startWeight: v.number(), targetWeight: v.optional(v.number()), experience: v.string(), fitnessGoal: v.string(), growthGoals: v.string(), language: v.string(), completedAt: v.string() }),
   habits: legacyIndexed({ ...legacyOwned, name: v.string(), description: v.string(), category: v.string(), icon: v.string(), frequency: v.union(v.literal('daily'), v.literal('days'), v.literal('quota')), days: v.array(v.number()), weeklyTarget: v.number(), startDate: v.string(), archived: v.boolean(), reminderTime: v.optional(v.string()), createdAt: v.string() }),

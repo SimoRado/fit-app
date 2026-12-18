@@ -98,6 +98,7 @@ function AccountDataAuthorization() {
   const { palette } = useVoltTheme();
   const { signOut } = useAuth();
   const authorize = useMutation(api.eligibility.authorizeHealthSync);
+  const sync = useSync();
   const [checked, setChecked] = useState(false);
   const [legalChecked, setLegalChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -107,7 +108,7 @@ function AccountDataAuthorization() {
     <LocalizedText style={{ color: palette.muted }}>Your existing fitness data is saved with your account. Cubyfit will restore it to this device and keep it synchronized when connected.</LocalizedText>
     <LegalAgreementChoice checked={legalChecked} onChange={setLegalChecked}/>
     <HealthDataSyncChoice checked={checked} onChange={setChecked}/>
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !checked || !legalChecked || busy }} disabled={!checked || !legalChecked || busy} onPress={() => { setBusy(true); setError(false); void authorize({ authorized: true, agreed: true, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION }).catch(() => setError(true)).finally(() => setBusy(false)); }} style={{ backgroundColor: palette.accent, borderRadius: 16, padding: 14, opacity: checked && legalChecked ? 1 : 0.5 }}><LocalizedText style={{ color: palette.accentText, textAlign: 'center', fontWeight: '700' }}>{busy ? 'Saving…' : 'Continue'}</LocalizedText></Pressable>
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !checked || !legalChecked || busy }} disabled={!checked || !legalChecked || busy} onPress={() => { setBusy(true); setError(false); void authorize({ authorized: true, agreed: true, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION }).then(() => sync.authorizationRestored()).catch(() => setError(true)).finally(() => setBusy(false)); }} style={{ backgroundColor: palette.accent, borderRadius: 16, padding: 14, opacity: checked && legalChecked ? 1 : 0.5 }}><LocalizedText style={{ color: palette.accentText, textAlign: 'center', fontWeight: '700' }}>{busy ? 'Saving…' : 'Continue'}</LocalizedText></Pressable>
     {error && <LocalizedText style={{ color: palette.muted }}>Authorization could not be saved. Please try again when connected.</LocalizedText>}
     <Pressable accessibilityRole="button" onPress={() => { void signOut(); }}><LocalizedText style={{ color: palette.muted, textAlign: 'center' }}>Sign out</LocalizedText></Pressable>
   </View>;
@@ -158,6 +159,7 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
   const remoteProfile = useQuery(api.sync.profileIdentity, isAuthenticated && userId && !profile ? { expectedSubject: userId } : 'skip');
   if (!ready) return <Loading/>;
   const eligibilityBlocked = Boolean(remoteEligibility && (remoteEligibility.rejected || (remoteEligibility.acceptedAt && !remoteEligibility.adult)));
+  if (!eligibilityBlocked && !profile && !sync.baseline && remoteEligibility?.healthSyncAuthorizationState === 'withdrawn') return <AccountDataAuthorization/>;
   if (!eligibilityBlocked && !profile && !sync.baseline && remoteProfile?.profileId && remoteEligibility && !remoteEligibility.healthSyncAuthorized) return <AccountDataAuthorization/>;
   if (!eligibilityBlocked && !profile && !sync.baseline && remoteProfile && !remoteProfile.profileId && remoteEligibility) {
     // The authenticated server has confirmed there is no existing profile.
@@ -172,7 +174,7 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
   const baseDestination = isAuthenticated && remoteEligibility !== undefined
     ? accessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, serverRecorded: remoteEligibility.acceptedAt !== null, serverAdult: remoteEligibility.adult, serverTermsAccepted: remoteEligibility.termsVersion === TERMS_VERSION, serverRejected: remoteEligibility.rejected, today: dayKey() })
     : localDestination;
-  const destination = baseDestination === '/(tabs)' && remoteEligibility && !remoteEligibility.healthSyncAuthorized ? '/legal-agreements' : baseDestination;
+  const destination = baseDestination;
   const hold = destination === '/age-hold';
   const needsAgreement = destination === '/legal-agreements';
   const appAllowed = destination === '/(tabs)';
@@ -184,6 +186,7 @@ function AuthenticatedStack({ signedIn }: { signedIn: boolean }) {
     <Stack.Protected guard={needsAgreement} redirectTo={destination}><Stack.Screen name="legal-agreements"/></Stack.Protected>
     <Stack.Protected guard={appAllowed} redirectTo={destination}>
       <Stack.Screen name="(tabs)"/>
+      <Stack.Screen name="reauthorize-sync"/>
       <Stack.Screen name="habit-form" options={formAnimation}/><Stack.Screen name="habit-history"/><Stack.Screen name="workout-form" options={formAnimation}/>
       <Stack.Screen name="routine-form" options={formAnimation}/><Stack.Screen name="weight"/><Stack.Screen name="weight-form" options={formAnimation}/>
       <Stack.Screen name="measurement-form" options={formAnimation}/><Stack.Screen name="mission-form" options={formAnimation}/><Stack.Screen name="missions"/>

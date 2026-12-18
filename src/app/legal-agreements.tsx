@@ -9,10 +9,12 @@ import { useApp } from '../state/app';
 import { Button, Card, message, Page, styles } from '../ui/components';
 import { HealthDataSyncChoice, LegalAgreementChoice } from '../ui/LegalAgreements';
 import { Text } from '../ui/LocalizedText';
+import { useSync } from '../state/sync';
 
 /** One-time current-Terms acceptance for an existing local adult profile. */
 export default function LegalAgreements() {
   const { profile, refresh } = useApp();
+  const sync = useSync();
   const accept = useMutation(api.eligibility.accept);
   const [checked, setChecked] = useState(false), [busy, setBusy] = useState(false);
   const [healthSyncAuthorized, setHealthSyncAuthorized] = useState(false);
@@ -21,6 +23,7 @@ export default function LegalAgreements() {
     setBusy(true);
     try {
       await accept({ birthDate: profile.birth_date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, agreed: true, healthSyncAuthorized });
+      sync.authorizationRestored();
       await repo.setPreference('terms_accepted_version', TERMS_VERSION);
       await refresh();
       router.replace('/(tabs)');

@@ -47,7 +47,7 @@ function catalogResult(food: CatalogFood): ReusableFood {
     nutrients: { kcal: food.kcal_100 ?? 0, protein: food.protein_100 ?? 0, carbs: food.carbs_100 ?? 0, fat: food.fat_100 ?? 0 } };
 }
 function CatalogCredit() {
-  return <Text style={{ color: colors.muted, fontSize: 11 }}>Food data: <Link href="https://www.opennutrition.app" style={{ textDecorationLine: 'underline' }}>OpenNutrition</Link> (ODbL). Includes data © <Link href="https://world.openfoodfacts.org" style={{ textDecorationLine: 'underline' }}>Open Food Facts contributors</Link>.</Text>;
+  return <Text style={{ color: colors.muted, fontSize: 11 }}>Food data: <Link href="https://www.opennutrition.app" style={{ textDecorationLine: 'underline' }}>OpenNutrition</Link> (ODbL). Includes data © <Link href="https://world.openfoodfacts.org" style={{ textDecorationLine: 'underline' }}>Open Food Facts contributors</Link>. <Link href="https://cubyfit.app/food-data-notices" style={{ textDecorationLine: 'underline' }}>License notices</Link>.</Text>;
 }
 /** Volt connected segmented control with a sliding thumb. `lime` marks the
  * selected value with the neon fill and the shared neon border (meals, units); `surface` raises it
@@ -449,6 +449,7 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
         {selected.catalogId && <CatalogCredit/>}
         {!entry && <Button title="Back to results" kind="ghost" onPress={() => setSelected(null)}/>}
       </> : <>
+        <CatalogCredit/>
         {recents.length > 0 && <View style={{ gap: 8 }}>
           <Text style={sectionLabel}>RECENT · ONE TAP TO LOG</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}>
@@ -467,7 +468,6 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
             : searchPending ? <FoodResultsSkeleton/>
             : <Text style={{ color: colors.muted }}>No foods found. Use Manual to enter your own values.</Text>}
         </Profiler>
-        <CatalogCredit/>
       </> : <>
         <Field label="Food name" value={name} onChangeText={value => { setName(value); setCustomSaved(false); }} placeholder="e.g. Homemade soup"/>
         <Text style={{ color: colors.muted, fontSize: 12 }}>Nutrition values for the reference quantity below.</Text>

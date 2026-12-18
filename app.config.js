@@ -92,6 +92,9 @@ module.exports = ({ config }) => {
   if (internalBuild) {
     if (convexUrl !== 'https://greedy-scorpion-117.convex.cloud') throw new Error('Internal Cubyfit builds must target the development Convex deployment.');
     if (!clerkPublishableKey.startsWith('pk_test_')) throw new Error('Internal Cubyfit builds must use the development Clerk instance.');
+    if (process.env.EAS_BUILD === 'true' && !process.env.EXPO_PUBLIC_REVENUECAT_TEST_KEY?.trim().startsWith('test_')) {
+      throw new Error('Internal Cubyfit builds require the RevenueCat Test Store public key.');
+    }
   }
   if (requiresNativeAdMobConfig && !APP_ID.test(androidAppId ?? '')) throw new Error('GOOGLE_ADMOB_APP_ID must be a valid Android AdMob App ID (with ~).');
   if (requiresNativeAdMobConfig && !UNIT_ID.test(androidInterstitialUnitId ?? '')) throw new Error('GOOGLE_ADMOB_AD_UNIT_ID must be a valid Android interstitial unit ID (with /).');

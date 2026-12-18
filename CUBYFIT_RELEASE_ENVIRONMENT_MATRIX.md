@@ -1,16 +1,16 @@
-# Cubyfit release environment matrix — 15 December 2026
+# Cubyfit release environment matrix — updated 18 December 2026
 
 Source: `eas.json`, `app.config.js`, `app.json`, `src/state/subscriptions.tsx`, and read-only `eas env:list` for development, preview and production. Values below are classified, not printed. EAS dashboard settings can change after this audit.
 
 | Build profile | Distribution / EAS environment | Clerk / Convex | RevenueCat | AdMob | Sentry | Legal URLs | App ID / diagnostics |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `development` | Internal dev client / development | Development `pk_test_` / `greedy-scorpion-117` | Test Store `test_` | Official test inventory; internal test controls | DSN present; internal environment | `cubyfit.app/privacy`, `/terms` | iOS/Android `com.bettereveryday.fitness`; development diagnostics gated |
-| `preview` | Internal / preview | Development `pk_test_` / `greedy-scorpion-117` | Store platform SDK keys present, not Test Store | Official test inventory; live ads disabled | DSN present; internal environment | Same URLs | Same ID; internal controls available |
+| `preview` | Internal / development | Development `pk_test_` / `greedy-scorpion-117` | Test Store `test_` through the Development EAS environment, including release JS bundles | Official test inventory; live ads disabled | DSN present; internal environment | Same URLs | Same ID; internal controls available |
 | `testflight` | Store / production | Production `pk_live_` / `different-cat-438` | iOS `appl_` supplied by profile; Apple sandbox transactions under the production RevenueCat app | Production native iOS App ID; JS live ads disabled by production environment, official test ad unit selected | Production DSN present; production environment | Same URLs, currently stale live text | Same iOS ID; no development controls |
 | `production` | Store / production | Production `pk_live_` / `different-cat-438` | iOS `appl_` supplied by profile; Android `goog_` present in EAS environment | Production native IDs; JS live ads currently disabled | Production DSN present; production environment | Same URLs | Same IDs; no development controls |
 | `production-smoke` | Internal / production | Production `pk_live_` / `different-cat-438` | Production platform key from EAS environment/profile | Explicit internal test inventory and live ads disabled | Production DSN; production environment | Same URLs | Same ID; internal smoke only |
 
-**Mixed configuration:** `preview` intentionally uses Development Clerk/Convex with store RevenueCat SDK keys. Do not use it as proof of production account or billing isolation. `production-smoke` intentionally connects to production customer systems, so use only dedicated disposable accounts. TestFlight uses real production Clerk/Convex identities and data; Apple sandbox billing is a transaction environment, not a separate customer database. Keep tester accounts isolated from owner/customer accounts.
+`preview` now uses Development Clerk, Convex and RevenueCat Test Store together. It is not proof of Production account or billing behavior. `production-smoke` intentionally connects to production customer systems, so use only dedicated disposable accounts. TestFlight uses real Production Clerk/Convex identities and data; Apple sandbox billing is a transaction environment, not a separate customer database. Keep tester accounts isolated from owner/customer accounts.
 
 Production EAS has `EXPO_PUBLIC_CLERK_APPLE_IOS_NATIVE_ENABLED=false` and `EXPO_PUBLIC_CLERK_APPLE_IOS_DELETION_REVOCATION_VERIFIED=false`. `src/ui/SocialAuth.tsx` therefore does not offer working native Apple sign in in a release build. Enable only after the Apple deletion token-revocation path and native flow are verified. The production iOS RevenueCat key comes from `eas.json`, rather than the EAS production variable list. Both are public SDK keys.
 

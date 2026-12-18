@@ -16,7 +16,7 @@ export default function Index() {
   const localDestination = offlineAccessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, today: dayKey() });
   const remoteReady = isAuthenticated && remote !== undefined;
   const destination = remoteReady
-    ? accessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, serverRecorded: remote.acceptedAt != null, serverAdult: remote.adult, serverTermsAccepted: remote.termsVersion === TERMS_VERSION && remote.healthSyncAuthorized, serverRejected: remote.rejected, today: dayKey() })
+    ? accessDestination({ birthDate: profile?.birth_date, hasProfile: Boolean(profile), ageRejected, legalAccepted, serverRecorded: remote.acceptedAt != null, serverAdult: remote.adult, serverTermsAccepted: remote.termsVersion === TERMS_VERSION, serverRejected: remote.rejected, today: dayKey() })
     : localDestination;
   const allowedOffline = localDestination === '/(tabs)';
   useEffect(() => { authDiagnostic('profile decision', { ready, destination: ready && (remoteReady || allowedOffline) ? destination : 'waiting' }, 'NAVIGATION'); }, [ready, remoteReady, allowedOffline, destination]);

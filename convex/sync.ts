@@ -145,7 +145,7 @@ async function ensureAuthenticatedBoundOwner(ctx: Pick<QueryCtx | MutationCtx, '
 }
 async function requireSyncAuthorization(ctx: Pick<QueryCtx | MutationCtx, 'db'>, owner: string) {
   const eligibility = await ctx.db.query('eligibility').withIndex('by_owner', q => q.eq('owner', owner)).first();
-  if (!eligibility?.healthSyncAuthorizedAt || eligibility.privacyVersion !== PRIVACY_VERSION) throw Error('Current account data authorization required');
+  if (!eligibility?.healthSyncAuthorizedAt || eligibility.healthSyncAuthorizationState === 'withdrawn' || eligibility.privacyVersion !== PRIVACY_VERSION) throw Error('Current account data authorization required');
 }
 /** Reversible operator containment for a single development account during data recovery. */
 function assertNotRecoveryHeld(subject: string) {
