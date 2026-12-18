@@ -106,7 +106,9 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(nutrition).toContain('<FoodSheet');
     expect(nutrition).toContain('<TargetsSheet');
     expect(nutrition).toContain('prepareFoodCatalog()');
-    expect(nutrition).toContain('<Horseshoe');
+    // The semicircle was replaced by the calorie bar shared with Home.
+    expect(nutrition).not.toContain('<Horseshoe');
+    expect(nutrition).toContain('<CalorieSummaryBlock');
   });
 
   it('Home keeps nutrition as a summary that opens the Nutrition tab (food logging stays there)', () => {
@@ -116,7 +118,8 @@ describe('Volt screens keep the existing engine and the agreed exceptions', () =
     expect(nutrition).toContain('<BottomSheet layout="fixed" visible={sheet === \'food\'}');
     expect(home).toContain("onPress={() => router.push('/(tabs)/nutrition')}");
     // Summary only: no macro rows or boxes on Home.
-    const card = home.slice(home.indexOf('function NutritionCard('), home.indexOf('function Stat('));
+    const card = home.slice(home.indexOf('function NutritionCard('), home.indexOf('function OverallDayCard('));
+    expect(card).toContain('<CalorieSummaryBlock');
     expect(card).not.toMatch(/Protein|Carbs|Fat|MacroChip/);
   });
 

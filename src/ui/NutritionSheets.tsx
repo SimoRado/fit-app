@@ -1,6 +1,6 @@
 import { animationValue } from './animationValue';
 import React, { Profiler, useEffect, useRef, useState, type ProfilerOnRenderCallback } from 'react';
-import { ActivityIndicator, ScrollView, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Keyboard, ScrollView, View, type ScrollViewInstance } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Link } from 'expo-router';
@@ -10,7 +10,9 @@ import { colors, fonts, radii, brand } from './theme';
 import { MotionPressable, TapPressable as Pressable } from './MotionPressable';
 import { dayKey, validDay } from '../core/date';
 import { convertVolumeQuantity, displayQuantity, fromGrams, primaryUnits, parseQuantity, servingLabel, toGrams, unitOptions, type FoodUnit } from '../core/foodUnits';
-import { meals, parseNumber, portionNutrients, type CalorieDisplay, type Meal, type Nutrients } from '../core/nutrition';
+import { parseNumber, portionNutrients, type CalorieDisplay, type Meal, type Nutrients } from '../core/nutrition';
+import { MEAL_ORDER, portionGrams } from '../core/nutritionDashboard';
+import { useSheetInputReveal } from './BottomSheet';
 import { deleteCustomFood, deleteFoodEntry, foodEntryUnit, recentFoods, reusableFoods, saveCustomFood, saveFoodEntry, setCalorieDisplay, type CustomFood, type CustomFoodMeasure, type FoodEntry, type RecentFood, type ReusableFood, type SavedFoodUnit } from '../data/nutrition';
 import { NutritionTargetEditor } from './NutritionTargetEditor';
 import { MacroValuesCard } from './MacroValuesCard';
@@ -48,7 +50,8 @@ function CatalogCredit() {
   return <Text style={{ color: colors.muted, fontSize: 11 }}>Food data: <Link href="https://www.opennutrition.app" style={{ textDecorationLine: 'underline' }}>OpenNutrition</Link> (ODbL). Includes data © <Link href="https://world.openfoodfacts.org" style={{ textDecorationLine: 'underline' }}>Open Food Facts contributors</Link>.</Text>;
 }
 /** Volt connected segmented control with a sliding thumb. `lime` marks the
- * selected value with the accent (units); `surface` raises it (Search/Manual). */
+ * selected value with the neon fill and the shared neon border (meals, units); `surface` raises it
+ * (Search/Manual). The thumb is absolutely positioned, so its border never changes the control's size. */
 export function Segmented<T extends string>({ options, value, onChange, label, tone = 'lime', accessibility, compact = false }: { options: readonly T[]; value: T; onChange: (next: T) => void; label: (item: T) => string; tone?: 'lime' | 'surface'; accessibility?: (item: T) => string; compact?: boolean }) {
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
@@ -61,7 +64,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, t
   const light = colors.light;
   const lime = tone === 'lime';
   return <View onLayout={event => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist" style={{ flexDirection: 'row', padding: 4, borderRadius: radii.pill, backgroundColor: light ? colors.soft1 : colors.card2, borderWidth: 1, borderColor: colors.c8Line }}>
-    {width > 0 && found >= 0 && <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 4, bottom: 4, left: 4, width: segment, borderRadius: radii.pill, backgroundColor: lime ? colors.sun : colors.c8, ...(lime || !light ? {} : { shadowColor: brand.ink, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 }) }, thumb]}/>}
+    {width > 0 && found >= 0 && <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 4, bottom: 4, left: 4, width: segment, borderRadius: radii.pill, backgroundColor: lime ? colors.sun : colors.c8, ...(lime ? { borderWidth: 1, borderColor: colors.brightButtonBorder } : {}), ...(lime || !light ? {} : { shadowColor: brand.ink, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1 }) }, thumb]}/>}
     {options.map(item => {
       const on = item === value;
       return <Pressable key={item} accessibilityRole="tab" accessibilityLabel={accessibility ? accessibility(item) : label(item)} accessibilityState={{ selected: on }} onPress={() => onChange(item)} style={{ flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: compact ? 2 : 8, minWidth: 0 }}>
@@ -115,7 +118,11 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   const [category, setCategory] = useState<string | null>(null);
   const [categories, setCategories] = useState<string[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
+  // The quantity field keeps exactly what is typed. `exact` remembers the precise grams behind a value
+  // the sheet wrote itself (a rounded unit conversion such as "0.33 cup"); typing anything else makes the
+  // typed number authoritative again. Nothing reformats the field while the user types.
   const [quantityText, setQuantityText] = useState(entry ? entry.grams == null ? '' : displayQuantity(entry.grams, 'g') : '100');
+  const [exact, setExact] = useState<{ text: string; grams: number } | null>(entry?.grams ? { text: displayQuantity(entry.grams, 'g'), grams: entry.grams } : null);
   const [unit, setUnit] = useState<FoodUnit>('g');
   const [moreUnits, setMoreUnits] = useState(false);
   const [meal, setMeal] = useState<Meal>(entry?.meal ?? initialMeal);
@@ -132,14 +139,13 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   const manualPhysical = useRef<number | null>(entry?.grams ?? null);
   const manualKnownMeasure = useRef<{ name: string | null; quantity: number | null; grams: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Locked from the first Save tap until the sheet is gone (a successful save never unlocks), so
+  // repeated taps cannot log the same food twice.
   const saving = useRef(false);
-  // The exact portion in grams. The text field shows a rounded view of it; only
-  // typing a new quantity changes it.
-  const physicalAmount = useRef<number | null>(entry ? entry.grams : 100);
-  const [previewGrams, setPreviewGrams] = useState<number | null>(entry ? entry.grams : 100);
   const editedQuantity = useRef(false);
   const [error, setError] = useState('');
   const scroll = useRef<ScrollViewInstance>(null);
+  useSheetInputReveal(scroll);
   const searchInputAt = useRef(0);
   const searchGate = useRef(new SearchRequestGate());
   const searchCache = useRef(new Map<string, ReusableFood[]>());
@@ -158,9 +164,8 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
         if (food) setSelected(previous => previous ? { ...previous, servingName: food.servingName, servingQuantity: food.servingQuantity, servingGrams: food.servingGrams, category: food.category } : previous);
         const measure = food ? { name: food.servingName ?? null, quantity: food.servingQuantity ?? null, grams: food.servingGrams ?? null } : null;
         if (saved && !editedQuantity.current && entry.grams && unitOptions(measure, measurementSystem).includes(saved.unit) && Math.abs(toGrams(saved.quantity, saved.unit, measure) - entry.grams) < 0.01) {
-          physicalAmount.current = entry.grams;
-          setPreviewGrams(entry.grams);
-          setUnit(saved.unit); setQuantityText(displayQuantity(saved.quantity, saved.unit));
+          const text = displayQuantity(saved.quantity, saved.unit);
+          setUnit(saved.unit); setQuantityText(text); setExact({ text, grams: entry.grams });
         }
       }).catch(() => { /* Legacy gram entry remains editable even without catalog metadata. */ });
     return () => { active = false; };
@@ -255,8 +260,7 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   const mainUnits = primaryUnits(availableUnits, availableUnits[0]);
   const extraUnits = availableUnits.filter(option => !mainUnits.includes(option));
   const unitLabel = (option: FoodUnit) => option === 'serving' ? servingLabel(measure!) : shortUnit[option] ?? option;
-  const entered = Number(quantityText.trim().replace(',', '.'));
-  const portion = selected?.basis === '100g' && Number.isFinite(entered) && entered > 0 ? previewGrams : null;
+  const portion = selected?.basis === '100g' ? portionGrams(quantityText, unit, measure, exact) : null;
   const preview = selected ? selected.basis === '100g' ? portion ? portionNutrients(selected.nutrients, portion) : null : selected.nutrients : null;
   function applySelection(food: ReusableFood, grams: number, preferred: SavedFoodUnit | null = null) {
     const nextMeasure = { name: food.servingName ?? null, quantity: food.servingQuantity ?? null, grams: food.servingGrams ?? null };
@@ -268,9 +272,8 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
     }
     setSelected(food); setMoreUnits(false); setUnit(nextUnit);
     editedQuantity.current = false;
-    physicalAmount.current = grams;
-    setPreviewGrams(grams);
-    setQuantityText(displayQuantity(fromGrams(grams, nextUnit, nextMeasure), nextUnit));
+    const text = displayQuantity(fromGrams(grams, nextUnit, nextMeasure), nextUnit);
+    setQuantityText(text); setExact({ text, grams });
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
   function selectFood(food: ReusableFood) { applySelection(food, food.servingGrams ?? food.grams ?? 100, food.referenceUnit); }
@@ -287,21 +290,23 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   function changeQuantity(text: string) {
     editedQuantity.current = true;
     setQuantityText(text);
-    const value = Number(text.trim().replace(',', '.'));
-    try { physicalAmount.current = text.trim() && Number.isFinite(value) && value > 0 ? toGrams(value, unit, measure) : null; } catch { physicalAmount.current = null; }
-    setPreviewGrams(physicalAmount.current);
+    if (error) setError('');
   }
   function changeUnit(next: FoodUnit) {
     if (next === unit) return;
-    // Same portion, new unit: only the displayed number changes.
-    if (physicalAmount.current) setQuantityText(displayQuantity(fromGrams(physicalAmount.current, next, measure), next));
-    else setQuantityText('');
+    // Same portion, new unit: only the displayed number changes. An empty or unfinished field is left
+    // exactly as typed rather than replaced by a guess.
+    const grams = portion;
+    if (grams) {
+      try { const text = displayQuantity(fromGrams(grams, next, measure), next); setQuantityText(text); setExact({ text, grams }); } catch { /* unit unavailable for this food */ }
+    }
     setUnit(next);
   }
   function switchMode(next: 'search' | 'manual') {
     if (next === mode) return;
-    setMode(next); setSelected(null); setQuantityText(next === 'manual' ? '' : '100');
-    physicalAmount.current = next === 'manual' ? null : 100; setPreviewGrams(physicalAmount.current); setUnit('g'); setError('');
+    // The chosen meal is kept; the food and its quantity belong to the mode being left.
+    setMode(next); setSelected(null); setQuantityText(next === 'manual' ? '' : '100'); setExact(null);
+    setUnit('g'); setError('');
   }
   const manualMainUnits: FoodUnit[] = measurementSystem === 'us' ? ['oz', 'g', 'serving'] : ['g', 'oz', 'serving'];
   const manualExtraUnits: FoodUnit[] = ['kg', 'lb', 'mL', 'L', 'US cup', 'US tbsp', 'US tsp', 'US fl oz'];
@@ -363,6 +368,7 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
   }
   async function save() {
     if (saving.current) return;
+    let saved = false;
     try {
       if (!validDay(day)) throw Error('Enter a valid date (day, month and year).');
       // Meals are stored under the chosen day; future logging is not part of the nutrition feature.
@@ -373,8 +379,10 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
         if (selected.missing?.length) throw Error(`Nutrition data is missing for ${selected.missing.join(', ')}. Use Manual to enter verified values.`);
         foodName = selected.name;
         if (selected.basis === '100g') {
-          const typed = parseQuantity(quantityText);
-          amount = physicalAmount.current ?? toGrams(typed, unit, measure);
+          // Same value the preview shows; incomplete or non-finite text is rejected, never replaced.
+          if (portion === null) { parseQuantity(quantityText); throw Error('This measurement is unavailable for this food.'); }
+          amount = portion;
+          if (!Number.isFinite(amount) || amount <= 0) throw Error('Quantity must be above zero.');
           if (amount > 10000) throw Error('Portion must be at most 10,000 g.');
           per100 = selected.nutrients;
           nutrients = portionNutrients(per100, amount);
@@ -396,9 +404,11 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
       }
       saving.current = true; setBusy(true); setError('');
       await saveFoodEntry({ name: foodName, meal, day, grams: amount, ...nutrients }, { id: entry?.id, foodId, catalogId: selected?.catalogId ?? null, per100, enteredUnit });
+      saved = true;
+      Keyboard.dismiss();
       onSaved(day); close();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save food.'); }
-    finally { saving.current = false; setBusy(false); }
+    finally { if (!saved) { saving.current = false; setBusy(false); } }
   }
   function remove() {
     if (!entry) return;
@@ -410,6 +420,9 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
       <Segmented options={['search', 'manual'] as const} value={mode} onChange={switchMode} tone="surface" label={item => item === 'search' ? 'Search' : 'Manual'}/>
     </View>}
     <ScrollView ref={scroll} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 20, gap: 15 }}>
+      {/* Meal first: preset from the meal that opened the sheet, changeable at any point before saving,
+          and kept when switching Search / Manual or changing the food and quantity. */}
+      <View style={{ gap: 8 }}><Text style={sectionLabel}>MEAL</Text><Segmented options={MEAL_ORDER} value={meal} onChange={setMeal} label={title} compact/></View>
       {mode === 'search' ? selected ? <>
         <Text style={{ color: colors.ink, fontFamily: fonts.displayHeavy, fontSize: 27, lineHeight: 31 }}>{selected.name}</Text>
         <Text style={{ color: colors.muted, marginTop: -8 }}>{Math.round(selected.nutrients.kcal)} kcal {selected.basis === '100g' ? '/ 100 g' : '/ saved serving'}{selected.catalogId ? ` · ${selected.category ?? 'Food'}` : ''}</Text>
@@ -467,7 +480,6 @@ export function FoodSheet({ entry, meal: initialMeal, day: initialDay, close, on
         {!['g', 'oz', 'kg', 'lb'].includes(manualUnit) && <Field label={`Gram equivalent of this ${manualUnit === 'serving' ? 'serving' : 'reference quantity'}`} value={manualEquivalent} onChangeText={value => { setManualEquivalent(value); manualPhysical.current = Number(value) > 0 ? Number(value) : null; setCustomSaved(false); }} keyboardType="decimal-pad" placeholder="Required only to save or convert"/>}
         {!entry && <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityLabel="Save food for later" disabled={busy || customSaved} onPress={() => void saveDefinition()} style={{ minHeight: 46, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: customSaved ? colors.sun : colors.accent, backgroundColor: customSaved ? colors.softLime : colors.card }}><Text style={{ color: colors.text, fontFamily: fonts.bold }}>{customSaved ? '✓ Saved to your foods' : busy ? 'Saving food…' : 'Save food for later'}</Text></MotionPressable>}
       </>}
-      {canSave && <View style={{ gap: 8 }}><Text style={sectionLabel}>MEAL</Text><Segmented options={meals} value={meal} onChange={setMeal} label={title} compact/></View>}
       {entry && <Button title="Delete entry" kind="danger" onPress={remove}/>}
     </ScrollView>
     {(canSave || !!error) && <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: insets.bottom + 14, gap: 8, borderTopWidth: 1, borderTopColor: colors.c8Line, backgroundColor: colors.light ? colors.bg : colors.card }}>
@@ -482,7 +494,7 @@ export function TargetSetup({ onSaved }: { onSaved: () => void }) {
   return <View style={{ gap: 14, padding: 18, borderRadius: 26, backgroundColor: colors.c8, borderWidth: 1, borderColor: colors.c8Line }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.sun }}><Ionicons name="flame" size={22} color={colors.accentInk}/></View>
-      <View style={{ flex: 1 }}><Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 20, lineHeight: 24 }}>Set your daily targets</Text><Text style={{ color: colors.muted, fontSize: 12.5 }}>Used for your calorie ring and macro bars.</Text></View>
+      <View style={{ flex: 1 }}><Text style={{ color: colors.text, fontFamily: fonts.displayHeavy, fontSize: 20, lineHeight: 24 }}>Set your daily targets</Text><Text style={{ color: colors.muted, fontSize: 12.5 }}>Used for your calorie bar and macro bars.</Text></View>
     </View>
     <NutritionTargetEditor onChanged={onSaved}/>
   </View>;
@@ -500,9 +512,9 @@ export function TargetsSheet({ display, foods, close, onSaved, onDisplayChange }
   return <View style={{ gap: 16 }}>
     <NutritionTargetEditor intro={false} onChanged={onSaved} onSaved={() => close()}/>
     <View style={{ gap: 10 }}>
-      <Text style={sectionLabel}>CALORIE RING SHOWS</Text>
+      <Text style={sectionLabel}>CALORIE SUMMARY SHOWS</Text>
       <Segmented options={['remaining', 'consumed'] as const} value={mode} onChange={next => void changeMode(next)} label={item => item === 'remaining' ? 'Calories left' : 'Calories eaten'}/>
-      <Text style={{ color: colors.muted, fontSize: 12 }}>{mode === 'remaining' ? 'Target minus what you have eaten, e.g. "2,380 kcal left".' : 'What you have eaten so far, e.g. "220 kcal consumed".'} The ring fills toward the same target either way.</Text>
+      <Text style={{ color: colors.muted, fontSize: 12 }}>{mode === 'remaining' ? 'Target minus what you have eaten, e.g. "2,380 kcal left".' : 'What you have eaten so far, e.g. "220 kcal consumed".'} The bar fills toward the same target either way.</Text>
     </View>
     <Text style={{ color: colors.ink, fontFamily: fonts.displayHeavy, fontSize: 22, marginTop: 6 }}>Saved custom foods</Text>
     {foods.length ? foods.map(food => <View key={food.id} style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}><View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontFamily: fonts.bold }}>{food.name}</Text><Text style={{ color: colors.muted, fontSize: 11 }}>{Math.round(food.kcal_100)} kcal / 100 g</Text></View><Pressable accessibilityRole="button" accessibilityLabel={`Delete ${food.name}`} onPress={() => removeFood(food)} style={{ padding: 10 }}><Text style={{ color: colors.danger }}>Delete</Text></Pressable></View>) : <Text style={{ color: colors.muted }}>No custom foods saved yet.</Text>}

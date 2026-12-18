@@ -1,17 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Link, router, useLocalSearchParams } from 'expo-router';
-import { useWindowDimensions, View } from 'react-native';
+import { View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../ui/LocalizedText';
 import { Page, message } from '../../ui/components';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { fonts, brand } from '../../ui/theme';
 import { dayKey, fromDay } from '../../core/date';
-import { calorieHeadline, mealForHour, meals, sumNutrients, weekStats, type CalorieDisplay, type Meal } from '../../core/nutrition';
+import { mealForHour, sumNutrients, weekStats, type CalorieDisplay, type Meal } from '../../core/nutrition';
+import { calorieSummary } from '../../core/homeSummary';
+import { localize } from '../../core/i18n';
 import { useReducedMotion } from '../../ui/motion';
 import { clampDay, moveSelectionByWeek, startOfWeek, weekDays, weekNavigation } from '../../core/weekCalendar';
-import { calorieDisplay, customFoods, firstFoodDay, firstNutritionTarget, foodEntries, nutritionDayTotals, nutritionTarget, nutritionTargets, type CustomFood, type FoodEntry, type NutritionTarget } from '../../data/nutrition';
+import { calorieDisplay, customFoods, firstFoodDay, firstNutritionTarget, foodEntries, foodEntryUnits, nutritionDayTotals, nutritionTarget, nutritionTargets, type CustomFood, type FoodEntry, type NutritionTarget, type SavedFoodUnit } from '../../data/nutrition';
 import { nutritionScore, targetForDay, type NutritionDayTotals } from '../../core/nutritionCalendar';
 import { calendarAccess } from '../../core/calendarAccess';
 import { monthKey, shadeLevel } from '../../core/habitHistory';
@@ -24,11 +26,14 @@ import { useApp } from '../../state/app';
 import { useVoltTheme } from '../../ui/VoltThemeProvider';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
-import { LoadError, SkeletonBlock, SkeletonCard, SkeletonRow, SkeletonScreen } from '../../ui/Skeleton';
+import { LoadError } from '../../ui/Skeleton';
+import { TabSkeleton } from '../../ui/TabSkeletons';
+import { CalorieSummaryBlock } from '../../ui/CalorieSummary';
+import { MacrosCard, MealsSection } from '../../ui/NutritionDashboard';
 import { FoodSheet, TargetSetup, TargetsSheet } from '../../ui/NutritionSheets';
-import { AnimatedCollapse, AnimatedWeekBar } from '../../ui/MotionBlocks';
-import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
-import { CircleButton, CountUp, EmptyAction, Horseshoe, KpiRow, ListRow, MiniBar, PlusDot, RowValue, SectionLink, StatTrio, VCard, usePalette, type VoltIcon } from '../../ui/voltKit';
+import { AnimatedWeekBar } from '../../ui/MotionBlocks';
+import { TapPressable as Pressable } from '../../ui/MotionPressable';
+import { CircleButton, KpiRow, StatTrio, VCard, usePalette } from '../../ui/voltKit';
 
 const num = (value: number) => Math.round(value).toLocaleString();
 const dateLabel = (day: string) => new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'short' }).format(fromDay(day));
@@ -43,61 +48,6 @@ function nutritionCell(day: string, today: string, start: string | null, totals:
   return { shade: shadeLevel(score.percent), label: `${date}, ${Math.round(score.percent)}% of nutrition goals${totals ? `, ${num(totals.kcal)} kcal` : ', nothing logged'}` };
 }
 const monthEnd = (month: string) => { const [y, m] = month.split('-').map(Number); return `${month}-${String(new Date(y, m, 0, 12).getDate()).padStart(2, '0')}`; };
-
-const mealIcon: Record<Meal, VoltIcon> = { breakfast: 'sunny-outline', lunch: 'restaurant-outline', dinner: 'moon-outline', snacks: 'sparkles-outline' };
-const mealName = (meal: Meal) => meal[0].toUpperCase() + meal.slice(1);
-
-/** `.row8` meal row; expands to the logged entries so each stays editable. */
-function MealRow({ category, rows, kcal, open, onToggle, onAdd, onOpen, index }: { category: Meal; rows: FoodEntry[]; kcal: number; open: boolean; onToggle: () => void; onAdd: () => void; onOpen: (entry: FoodEntry) => void; index: number }) {
-  const p = usePalette();
-  const summary = rows.length ? rows.slice(0, 2).map(entry => entry.name).join(', ') + (rows.length > 2 ? ` +${rows.length - 2}` : '') : 'Nothing logged';
-  return <View>
-    <ListRow index={index} icon={mealIcon[category]} title={mealName(category)} subtitle={summary} muted={!rows.length}
-      accessibilityLabel={rows.length ? `${mealName(category)}, ${num(kcal)} kcal` : `Add food to ${category}`}
-      onPress={rows.length ? onToggle : onAdd}
-      right={rows.length ? <RowValue value={num(kcal)} unit="kcal"/> : <PlusDot/>}/>
-    {rows.length > 0 && <AnimatedCollapse open={open}>
-      <View style={{ paddingTop: 6, paddingLeft: 14, gap: 2 }}>
-        {rows.map(entry => <MotionPressable key={entry.id} accessibilityRole="button" accessibilityLabel={`Edit ${entry.name}`} onPress={() => onOpen(entry)} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 6, borderBottomWidth: 1, borderBottomColor: p.border }}>
-          <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: p.text, fontFamily: fonts.bold, fontSize: 13.5 }}>{entry.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 11.5 }}>{entry.grams ? `${num(entry.grams)} g · ` : ''}P {num(entry.protein)} · C {num(entry.carbs)} · F {num(entry.fat)}</Text></View>
-          <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 15 }}>{num(entry.kcal)}</Text>
-        </MotionPressable>)}
-        <View style={{ paddingTop: 8 }}><EmptyAction text={`Add food to ${category}`} onPress={onAdd}/></View>
-      </View>
-    </AnimatedCollapse>}
-  </View>;
-}
-
-/** Placeholder for the Today view: week strip, calorie card (horseshoe + macros) and meal rows. */
-function NutritionSkeleton() {
-  const { width } = useWindowDimensions();
-  const gauge = Math.min(240, width - 70);
-  return <SkeletonScreen label="Loading nutrition" style={{ gap: 16 }}>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>{Array.from({ length: 7 }, (_, index) => <SkeletonBlock key={index} width={undefined} height={66} radius={22} style={{ flex: 1 }}/>)}</View>
-    <SkeletonCard>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><SkeletonBlock width={76} height={13} radius={7}/><SkeletonBlock width={96} height={11} radius={6}/></View>
-      <View style={{ alignItems: 'center', marginTop: 6 }}><View style={{ width: gauge, height: gauge * 0.62, alignItems: 'center', justifyContent: 'flex-end' }}>
-        <SkeletonBlock width={gauge} height={gauge * 0.62} radius={gauge / 2} style={{ position: 'absolute', top: 0, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 }}/>
-      </View></View>
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>{[0, 1, 2].map(index => <SkeletonBlock key={index} width={undefined} height={70} radius={20} style={{ flex: 1 }}/>)}</View>
-    </SkeletonCard>
-    <SkeletonBlock width={128} height={15} radius={8} style={{ marginTop: 4 }}/>
-    <View style={{ gap: 8 }}>{[0, 1, 2, 3].map(index => <SkeletonRow key={index}/>)}</View>
-  </SkeletonScreen>;
-}
-
-const MOTION_MS = 700;
-const countKcal = (value: number) => num(value);
-
-/** `.mchip` — macro tile with a slim progress bar. Shows the true amount; the bar caps at 100%. */
-function MacroChip({ label, value, target, background, bar, track }: { label: string; value: number; target: number | null; background: string; bar: string; track: string }) {
-  const p = usePalette();
-  return <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 7, paddingTop: 11, paddingBottom: 10, paddingHorizontal: 8, borderRadius: 20, backgroundColor: background }}>
-    <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 13.5 }}><CountUp value={value} duration={MOTION_MS} format={next => `${num(next)}g`}/><Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 11.5 }}>{target ? ` / ${num(target)}g` : ''}</Text></Text>
-    <View style={{ alignSelf: 'stretch' }}><MiniBar value={target ? value / target : 0} color={bar} track={track} height={5} duration={MOTION_MS}/></View>
-    <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 12 }}>{label}</Text>
-  </View>;
-}
 
 /** Selected day in the month sheet: goal completion and the totals it is based on (same maths as the tiles). */
 function NutritionDayCard({ day, today, locale, totals, target, onView }: { day: string; today: string; locale: string; totals: NutritionDayTotals | undefined; target: NutritionTarget | null; onView: () => void }) {
@@ -122,7 +72,6 @@ function NutritionDayCard({ day, today, locale, totals, target, onView }: { day:
 }
 
 export default function NutritionScreen() {
-  const { width } = useWindowDimensions();
   const { changed, language } = useApp();
   const locale = language === 'fr' ? 'fr-FR' : language === 'ar' ? 'ar-u-nu-arab' : 'en-US';
   // Reloads only while this tab is focused (see useScreenRevision).
@@ -150,7 +99,6 @@ export default function NutritionScreen() {
   const [sheet, setSheet] = useState<'food' | 'targets' | null>(null);
   const [editing, setEditing] = useState<FoodEntry | null>(null);
   const [meal, setMeal] = useState<Meal>('breakfast');
-  const [expanded, setExpanded] = useState<Partial<Record<Meal, boolean>>>({});
   // Home-screen widget shortcut (`betterday:///nutrition?add=food`): once the screen has loaded, open
   // the existing Add food sheet on today for the meal of the current hour, then clear the parameter.
   const params = useLocalSearchParams<{ add?: string }>();
@@ -210,8 +158,17 @@ export default function NutritionScreen() {
   const shownIndex = loadedWeek ? weekDays(loadedWeek, 1).indexOf(shownDay) : -1;
   // Days before the first target was set use that first target, so a newly set goal gives earlier days a ring.
   const selectedTarget = shownIndex >= 0 ? targets[shownIndex] ?? firstTarget : firstTarget;
-  const daily = entries.filter(entry => entry.day === shownDay);
+  const daily = useMemo(() => entries.filter(entry => entry.day === shownDay), [entries, shownDay]);
   const total = sumNutrients(daily);
+  const calories = useMemo(() => calorieSummary(daily, selectedTarget?.kcal ?? null, display), [daily, selectedTarget?.kcal, display]);
+  // Units the shown day's entries were logged with ("250 ml"), one read per change of that list.
+  const dailyIds = daily.map(entry => entry.id).join(',');
+  const [units, setUnits] = useState<ReadonlyMap<string, SavedFoodUnit>>(new Map());
+  useEffect(() => {
+    let active = true;
+    foodEntryUnits(dailyIds ? dailyIds.split(',') : []).then(next => { if (active) setUnits(next); }).catch(() => { if (active) setUnits(new Map()); });
+    return () => { active = false; };
+  }, [dailyIds, revision]);
   const summaries = week.map((day, index) => {
     const rows = entries.filter(entry => entry.day === day);
     return { day, logged: rows.length > 0, nutrients: sumNutrients(rows), target: targets[index] };
@@ -224,29 +181,23 @@ export default function NutritionScreen() {
   const afterFoodChange = (day: string) => { setSelected(clampDay(day, rules)); changed(); };
   const moveWeek = (offset: number) => setSelected(current => moveSelectionByWeek(current, Math.sign(offset), rules));
   const p = palette;
-  const headline = calorieHeadline(total.kcal, selectedTarget?.kcal ?? null, display);
   const needsSetup = ready && !firstTarget;
+  // First visit: the same full-page placeholder the tab cover drew (header included), replaced as a whole.
+  if (load.status === 'loading') return <Page title=""><TabSkeleton route="nutrition"/></Page>;
   return <Page title="Nutrition" eyebrow={view === 'week' ? 'This week' : selected === today ? 'Today' : dateLabel(selected)} headerAction={<><CalendarButtons onYear={() => { setYear(Number(calendar.month.slice(0, 4))); setYearOpen(true); }} onMonth={() => { calendar.focus(selected); setMonthOpen(true); }} yearLocked={!access.canOpenYear}/><CircleButton icon="options-outline" label="Nutrition targets" onPress={() => setSheet('targets')}/></>}>
-    {load.status === 'error' ? <LoadError text="Could not load your nutrition log." onRetry={load.retry}/> : !ready ? <NutritionSkeleton/> : needsSetup ? <TargetSetup onSaved={afterChange}/> : view === 'today' ? <Animated.View entering={reduced ? undefined : FadeIn.duration(320)} style={{ gap: 16 }}>
+    {load.status === 'error' ? <LoadError text="Could not load your nutrition log." onRetry={load.retry}/> : needsSetup ? <TargetSetup onSaved={afterChange}/> : view === 'today' ? <Animated.View entering={reduced ? undefined : FadeIn.duration(320)} style={{ gap: 22 }}>
       <VCard>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 15.5 }}>Calories</Text>
-          <Text style={{ color: p.muted, fontFamily: fonts.semibold, fontSize: 12 }}><CountUp value={total.kcal} duration={MOTION_MS} format={countKcal}/>{selectedTarget ? ` / ${num(selectedTarget.kcal)}` : ''} kcal</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+          <Text accessibilityRole="header" style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 19, letterSpacing: -0.3 }}>Calories</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={localize('Show this week', language)} hitSlop={8} onPress={() => setView('week')} style={{ minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 13 }}>This week</Text>
+            <Ionicons name={language === 'ar' ? 'chevron-back' : 'chevron-forward'} size={15} color={p.accent}/>
+          </Pressable>
         </View>
-        <View style={{ marginTop: 6 }}>
-          <Horseshoe width={Math.min(240, width - 70)} duration={MOTION_MS} value={selectedTarget ? total.kcal / selectedTarget.kcal : 0} big={<CountUp value={headline.value} duration={MOTION_MS} format={countKcal}/>} label={headline.label} percentLabel={selectedTarget ? undefined : '—'}/>
-        </View>
-        {!selectedTarget && <Pressable accessibilityRole="button" onPress={() => setSheet('targets')} style={{ alignSelf: 'center', paddingVertical: 6 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>Set your own target to see calories left</Text></Pressable>}
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
-          <MacroChip label="Protein" value={total.protein} target={selectedTarget?.protein ?? null} background={p.mc1} bar={p.mb1} track={p.mbt}/>
-          <MacroChip label="Carbs" value={total.carbs} target={selectedTarget?.carbs ?? null} background={p.mc2} bar={p.mb2} track={p.mbt}/>
-          <MacroChip label="Fat" value={total.fat} target={selectedTarget?.fat ?? null} background={p.mc3} bar={p.mb3} track={p.mbt}/>
-        </View>
+        <CalorieSummaryBlock summary={calories} language={language} missingTarget={<Pressable accessibilityRole="button" onPress={() => setSheet('targets')} style={{ alignSelf: 'flex-start', paddingVertical: 8, marginTop: 6 }}><Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5 }}>Set your own target to see calories left</Text></Pressable>}/>
       </VCard>
-      <SectionLink title={selected === today ? "Today's meals" : 'Meals'} action="See all" onPress={() => setView('week')}/>
-      <View style={{ gap: 8 }}>
-        {meals.map((category, index) => { const rows = daily.filter(entry => entry.meal === category); return <MealRow key={category} index={index} category={category} rows={rows} kcal={sumNutrients(rows).kcal} open={!!expanded[category]} onToggle={() => setExpanded(value => ({ ...value, [category]: !value[category] }))} onAdd={() => openFood(category)} onOpen={entry => openFood(category, entry)}/>; })}
-      </View>
+      <MacrosCard totals={total} target={selectedTarget} language={language} onTargets={() => setSheet('targets')}/>
+      <MealsSection entries={daily} units={units} language={language} onAdd={category => openFood(category)} onOpen={entry => openFood(entry.meal, entry)}/>
     </Animated.View> : <>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to summary" onPress={() => setView('today')} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 7, paddingLeft: 9, paddingRight: 12, borderRadius: 999, backgroundColor: p.c8, borderWidth: 1, borderColor: p.c8Line }}><Ionicons name="chevron-back" size={16} color={p.text}/><Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 12 }}>Summary</Text></Pressable>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><CircleButton icon="chevron-back" label="Previous seven days" onPress={() => moveWeek(-7)}/><Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 13.5 }}>{dateLabel(week[0])} – {dateLabel(week[6])}</Text><CircleButton icon="chevron-forward" label="Next seven days" disabled={!weekNavigation(selected, rules).canNext} onPress={() => moveWeek(7)}/></View>

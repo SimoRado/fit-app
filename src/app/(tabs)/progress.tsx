@@ -21,7 +21,8 @@ import { canUseProgressWeightRange, effectiveProgressWeightRange, type ProgressW
 import { canViewProgressPeriod, guardProgressPeriod, progressFloor, progressRange, visibleProgressRange, type ProgressPeriod } from '../../core/progressAccess';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
-import { LoadError, SkeletonBlock, SkeletonCard, SkeletonRow, SkeletonScreen } from '../../ui/Skeleton';
+import { LoadError } from '../../ui/Skeleton';
+import { TabSkeleton } from '../../ui/TabSkeletons';
 import { Page, message } from '../../ui/components';
 import { fonts } from '../../ui/theme';
 import { useReducedMotion } from '../../ui/motion';
@@ -143,8 +144,9 @@ export default function Progress() {
   // Waiting on the entitlement only matters if the shown range reaches before this month.
   const waitingForPlan = checking && fullRange.start < (floor ?? fullRange.start);
   const status = dataLoad.status === 'error' || historyLoad.status === 'error' ? 'error' : dataLoad.status === 'ready' && historyLoad.status === 'ready' && !waitingForPlan ? 'ready' : 'loading';
+  if (status === 'loading') return <Page title=""><TabSkeleton route="progress"/></Page>;
   if (status !== 'ready') return <Page title="Progress" eyebrow="Statistics">
-    {status === 'error' ? <LoadError text="Could not load your progress." onRetry={() => { if (dataLoad.status === 'error') dataLoad.retry(); if (historyLoad.status === 'error') historyLoad.retry(); }}/> : <ProgressSkeleton/>}
+    <LoadError text="Could not load your progress." onRetry={() => { if (dataLoad.status === 'error') dataLoad.retry(); if (historyLoad.status === 'error') historyLoad.retry(); }}/>
   </Page>;
 
   return <Page title="Progress" eyebrow="Statistics">
@@ -196,23 +198,6 @@ export default function Progress() {
 }
 
 /** Placeholder for the weight card (with chart area), period tabs, hero number, KPIs, bars and rows. */
-function ProgressSkeleton() {
-  return <SkeletonScreen label="Loading progress">
-    <SkeletonCard tone="soft" style={{ marginTop: 4, paddingTop: 20, paddingHorizontal: 18, paddingBottom: 14, gap: 14 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><SkeletonBlock width={78} height={17} radius={8}/><SkeletonBlock width={32} height={32} radius={16}/></View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map(index => <View key={index} style={{ flex: 1, gap: 8 }}><SkeletonBlock width="70%" height={26} radius={8}/><SkeletonBlock width="50%" height={10} radius={5}/></View>)}</View>
-      <View style={{ flexDirection: 'row', gap: 18, marginTop: 4 }}>{[0, 1, 2].map(index => <SkeletonBlock key={index} width={40} height={12} radius={6}/>)}</View>
-      <SkeletonBlock height={118} radius={14}/>
-    </SkeletonCard>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginTop: 6 }}>{[0, 1, 2, 3].map(index => <SkeletonBlock key={index} width={48} height={12} radius={6}/>)}</View>
-    <View style={{ alignItems: 'center' }}><SkeletonBlock width={150} height={13} radius={7}/></View>
-    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 14, marginTop: 6 }}><SkeletonBlock width={110} height={70} radius={14}/><View style={{ flex: 1, gap: 8, paddingBottom: 6 }}><SkeletonBlock width="70%" height={11} radius={6}/><SkeletonBlock width="45%" height={11} radius={6}/></View></View>
-    <View style={{ flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map(index => <SkeletonBlock key={index} width={undefined} height={64} radius={18} style={{ flex: 1 }}/>)}</View>
-    <View style={{ flexDirection: 'row', gap: 8, height: 150, alignItems: 'flex-end', marginTop: 14 }}>{[0.45, 0.7, 0.35, 0.8, 0.55, 0.25, 0.6].map((value, index) => <SkeletonBlock key={index} width={undefined} height={`${value * 100}%`} radius={7} style={{ flex: 1, maxWidth: 30 }}/>)}</View>
-    <SkeletonBlock width={90} height={15} radius={8} style={{ marginTop: 8 }}/>
-    <View style={{ gap: 8 }}>{[0, 1].map(index => <SkeletonRow key={index}/>)}</View>
-  </SkeletonScreen>;
-}
 
 /**
  * Big percentage: tight negative tracking is part of the display style, but iOS also applies the

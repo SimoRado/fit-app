@@ -369,7 +369,8 @@ export function ActionItem({ icon, label, detail, onPress, tone, emphasis, disab
   const ink = primary ? p.plInk : tone === 'danger' ? p.danger : p.text;
   return <MotionPressable pressScale={0.97} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={detail} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 60, borderRadius: 16, backgroundColor: primary ? p.g1 : isLight(p) ? p.soft1 : p.card2, opacity: disabled ? 0.45 : 1, ...(primary ? { borderWidth: 1, borderColor: p.accentButtonBorder, boxShadow: `0px 8px 20px -8px ${p.plGlow}` } : null) }}>
-    <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tile }}><Ionicons name={icon} size={18} color={glyph}/></View>
+    {/* A neon tile carries the shared neon-button border (drawn inside the 36 pt box, so it never resizes). */}
+    <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tile, ...(tile === p.lime ? { borderWidth: 1, borderColor: p.brightButtonBorder } : null) }}><Ionicons name={icon} size={18} color={glyph}/></View>
     <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
       <Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 15 }}>{label}</Text>
       {!!detail && <Text style={{ color: primary ? p.plInk : p.muted, opacity: primary ? 0.8 : 1, fontFamily: fonts.medium, fontSize: 12 }}>{detail}</Text>}

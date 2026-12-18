@@ -19,7 +19,8 @@ import { repo } from '../../data/db';
 import { useApp } from '../../state/app';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
-import { LoadError, SkeletonBlock, SkeletonCircle, SkeletonScreen } from '../../ui/Skeleton';
+import { LoadError } from '../../ui/Skeleton';
+import { TabSkeleton } from '../../ui/TabSkeletons';
 import { Button, Field, Page, confirm, message } from '../../ui/components';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { fonts, brand } from '../../ui/theme';
@@ -50,20 +51,6 @@ type EditorState = { habit: Habit | null; mode: 'time' | 'anytime' } | null;
  * completes (or adds one step to a measured habit), ⋯ opens edit/correct/delete.
  */
 /** Placeholder for the Schedule timeline and Anytime rows. */
-function HabitsSkeleton() {
-  const row = (key: number) => <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-    <SkeletonBlock width={46} height={11} radius={6}/>
-    <SkeletonCircle size={52}/>
-    <View style={{ flex: 1, gap: 7 }}><SkeletonBlock width="58%" height={13} radius={7}/><SkeletonBlock width="36%" height={10} radius={5}/></View>
-    <SkeletonBlock width={20} height={20} radius={10}/>
-  </View>;
-  return <SkeletonScreen label="Loading habits">
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}><SkeletonBlock width={92} height={15} radius={8}/><SkeletonBlock width={70} height={11} radius={6}/></View>
-    <View>{[0, 1, 2].map(row)}</View>
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}><SkeletonBlock width={84} height={15} radius={8}/><SkeletonBlock width={110} height={11} radius={6}/></View>
-    <View>{[3, 4].map(row)}</View>
-  </SkeletonScreen>;
-}
 
 export default function Habits() {
   const { changed, language, profile } = useApp();
@@ -279,10 +266,9 @@ export default function Habits() {
   </>;
 
   // Before the first read: real header and date selector, placeholders for the strip, timeline and lists.
+  // First visit: the tab cover's full placeholder (header included) until the first read; on error the real header returns.
   if (!loaded) return <Page title="">
-    {header}
-    {load.status === 'loading' && <SkeletonScreen><SkeletonBlock height={8} radius={4}/></SkeletonScreen>}
-    {load.status === 'error' ? <LoadError text="Could not load your habits." onRetry={load.retry}/> : <HabitsSkeleton/>}
+    {load.status === 'error' ? <>{header}<LoadError text="Could not load your habits." onRetry={load.retry}/></> : <TabSkeleton route="habits"/>}
     <BottomSheet layout="fixed" visible={!!editor} title={editor?.habit ? 'Edit habit' : 'New habit'} onClose={() => setEditor(null)}>{close => editor && <HabitEditor key={editor.habit?.id ?? `new-${editor.mode}`} habit={editor.habit} startDay={startDay} initialMode={editor.mode} close={close} onSaved={applySaved} onLimit={showHabitLimit}/>}</BottomSheet>
     {sheets}
   </Page>;
@@ -431,7 +417,7 @@ const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio,
           onPressIn={() => { primaryTrace.current = startInteraction('habits', quantity ? 'progress-control' : 'completion-control'); }}
           onPress={() => { markInteraction(primaryTrace.current, 'press'); void onPrimary(primaryTrace.current); }}
           onPressOut={() => markInteraction(primaryTrace.current, 'press-out')}>
-          <ProgressCheck ratio={ratio} done={done} quantity={quantity} enabled={canAct || done} solid={colors.solid} ink={colors.ink}/>
+          <ProgressCheck ratio={ratio} done={done} quantity={quantity} enabled={canAct || done} solid={colors.solid} ink={colors.ink} neon={colors.solid === p.lime}/>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={`More actions for ${habit.name}`} hitSlop={6} onPress={onMore} style={{ width: 30, height: 34, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="ellipsis-horizontal" size={18} color={p.muted}/></Pressable>
       </View>
@@ -444,7 +430,7 @@ const HabitRow = memo(function HabitRow({ habit, time, hour12, now, done, ratio,
  */
 const RING = 34, STROKE = 3, RADIUS = (RING - STROKE) / 2, CIRC = 2 * Math.PI * RADIUS;
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-function ProgressCheck({ ratio, done, quantity, enabled, solid, ink }: { ratio: number; done: boolean; quantity: boolean; enabled: boolean; solid: string; ink: string }) {
+function ProgressCheck({ ratio, done, quantity, enabled, solid, ink, neon }: { ratio: number; done: boolean; quantity: boolean; enabled: boolean; solid: string; ink: string; /** Neon fill (lime / orchid): gets the shared neon-button border when done. */ neon: boolean }) {
   const p = usePalette();
   const reduced = useReducedMotion();
   const ring = useSharedValue(ratio);
@@ -452,6 +438,7 @@ function ProgressCheck({ ratio, done, quantity, enabled, solid, ink }: { ratio: 
   useEffect(() => { ring.value = reduced ? ratio : withTiming(ratio, { duration: 320 }); }, [ratio, reduced, ring]);
   useEffect(() => { full.value = reduced ? Number(done) : withTiming(Number(done), { duration: 200 }); }, [done, full, reduced]);
   const ringProps = useAnimatedProps(() => ({ strokeDashoffset: CIRC * (1 - animationValue(ring, ratio)) }));
+  const borderStyle = useAnimatedStyle(() => ({ opacity: animationValue(full, Number(done)), transform: [{ scale: 0.92 + 0.08 * animationValue(full, Number(done)) }] }));
   const fillStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(animationValue(full, Number(done)), [0, 1], ['rgba(0,0,0,0)', solid]), transform: [{ scale: 0.92 + 0.08 * animationValue(full, Number(done)) }] }));
   return <View style={{ width: RING, height: RING, opacity: enabled ? 1 : 0.4 }}>
     {/* Decorative SVG layers must never become the native hit-test target. On iOS an
@@ -465,6 +452,8 @@ function ProgressCheck({ ratio, done, quantity, enabled, solid, ink }: { ratio: 
     <Animated.View pointerEvents="none" style={[{ width: RING, height: RING, borderRadius: RING / 2, alignItems: 'center', justifyContent: 'center' }, fillStyle]}>
       {done ? <Ionicons name="checkmark" size={17} color={ink}/> : quantity ? <Ionicons name="add" size={17} color={p.accent}/> : null}
     </Animated.View>
+    {/* Same 1 pt neon border as the neon buttons; an overlay that fades in with the fill, so nothing resizes. */}
+    {neon && <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: 0, width: RING, height: RING, borderRadius: RING / 2, borderWidth: 1, borderColor: p.brightButtonBorder }, borderStyle]}/>}
   </View>;
 }
 

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, useWindowDimensions, View } from 'react-native';
+import React, { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { Animated, Easing, Keyboard, LayoutAnimation, Modal, PanResponder, Platform, ScrollView, TextInput, useWindowDimensions, View, type KeyboardEvent } from 'react-native';
 import { TapPressable as Pressable } from './MotionPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,46 @@ import { Text } from './LocalizedText';
 import { useReducedMotion } from './motion';
 import { colors, fonts } from './theme';
 import { sheetMaximumHeight } from '../core/deviceLayout';
+import { keyboardOverlap, revealScrollDelta } from '../core/keyboardLayout';
+import { sheetHeights } from '../core/sheetKeyboard';
+
+type ScrollRef = ComponentRef<typeof ScrollView>;
+type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
+type Frame = { y: number; height: number };
+function measure(node: unknown): Promise<Frame | null> {
+  return new Promise(resolve => {
+    const target = node as Measurable | null | undefined;
+    if (!target?.measureInWindow) { resolve(null); return; }
+    try { target.measureInWindow((_x, y, _w, height) => resolve({ y, height })); } catch { resolve(null); }
+  });
+}
+
+/** Bumped after the sheet has settled above a newly shown (or resized) keyboard. */
+const SheetKeyboardContext = createContext(0);
+
+/**
+ * Inside a sheet: once the sheet has settled above the keyboard, scroll `scrollRef` by the minimum
+ * distance that shows the focused input (nothing moves when it is already visible).
+ * The fixed-layout children own their scroll view, so they call this; the scroll layout does it itself.
+ */
+export function useSheetInputReveal(scrollRef: RefObject<ScrollRef | null>) {
+  const request = useContext(SheetKeyboardContext);
+  useEffect(() => {
+    if (!request) return;
+    let live = true;
+    const scroll = scrollRef.current;
+    const input = TextInput.State.currentlyFocusedInput();
+    if (!scroll || !input) return;
+    void Promise.all([measure(scroll), measure(scroll.getInnerViewRef?.()), measure(input)]).then(([viewport, content, field]) => {
+      if (!live || !viewport || !content || !field || field.height === 0) return;
+      // Only inputs inside this scroll view's content.
+      if (field.y < content.y - 1 || field.y > content.y + content.height + 1) return;
+      const delta = revealScrollDelta({ inputTop: field.y, inputBottom: field.y + field.height, visibleTop: viewport.y, visibleBottom: viewport.y + viewport.height });
+      if (delta > 0) scroll.scrollTo({ y: Math.max(0, viewport.y - content.y) + delta, animated: true });
+    });
+    return () => { live = false; };
+  }, [request, scrollRef]);
+}
 
 type CloseSheet = (after?: () => void) => void;
 
@@ -32,6 +72,12 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const reduced = useReducedMotion();
+  // Keyboard: one measured adjustment instead of KeyboardAvoidingView. `frameHeight` is the modal's own
+  // height (it shrinks if the OS already resized the window); the overlap is only the part the keyboard
+  // still covers, so the inset can never be applied twice.
+  const [frameHeight, setFrameHeight] = useState(0);
+  const [keyboardTop, setKeyboardTop] = useState(Infinity);
+  const [keyboardRequest, setKeyboardRequest] = useState(0);
   const [progress] = useState(() => new Animated.Value(0));
   const [drag] = useState(() => new Animated.Value(0));
   const [closing, setClosing] = useState(false);
@@ -56,17 +102,41 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
     // Closed from outside (e.g. after a save): play the same exit, then unmount.
     Animated.timing(progress, { toValue: 0, duration: MOTION.sheetClose, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(() => { if (!visibleRef.current) { setMounted(false); setClosing(false); } });
   }, [visible, reduced, progress, drag]);
+  useEffect(() => {
+    if (!mounted) { setKeyboardTop(Infinity); return; }
+    const ios = Platform.OS === 'ios';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const animate = (event: KeyboardEvent | undefined) => {
+      if (ios && event?.duration) LayoutAnimation.configureNext({ duration: Math.max(10, event.duration), update: { type: LayoutAnimation.Types.keyboard } });
+    };
+    const onFrame = (event: KeyboardEvent) => {
+      animate(event);
+      setKeyboardTop(event.endCoordinates.screenY);
+      // Reveal the focused input once the sheet has its new height.
+      clearTimeout(timer);
+      timer = setTimeout(() => setKeyboardRequest(value => value + 1), (ios ? event.duration ?? 250 : 0) + 60);
+    };
+    const onHide = (event: KeyboardEvent) => { animate(event); clearTimeout(timer); setKeyboardTop(Infinity); };
+    const subscriptions = ios
+      ? [Keyboard.addListener('keyboardWillShow', onFrame), Keyboard.addListener('keyboardWillChangeFrame', onFrame), Keyboard.addListener('keyboardWillHide', onHide)]
+      : [Keyboard.addListener('keyboardDidShow', onFrame), Keyboard.addListener('keyboardDidHide', onHide)];
+    return () => { clearTimeout(timer); subscriptions.forEach(subscription => subscription.remove()); };
+  }, [mounted]);
   // After close(): if the screen's dismissal guard (e.g. "Discard changes?") kept `visible` true,
   // bring the sheet back up. Runs after commit, so it sees the parent's final `visible`.
   const [closeRequest, setCloseRequest] = useState(0);
   useEffect(() => {
     if (!closeRequest || !visible || !lowered.current) return;
     lowered.current = false; setClosing(false);
+    // A drag that was refused by the guard returns to the resting position, not to the finger's offset.
+    if (reduced) drag.setValue(0); else Animated.spring(drag, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
     if (reduced) progress.setValue(1); else Animated.timing(progress, { toValue: 1, duration: MOTION.sheetOpen, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-  }, [closeRequest, visible, reduced, progress]);
+  }, [closeRequest, visible, reduced, progress, drag]);
   function close(after?: () => void) {
     if (closing) return;
     setClosing(true);
+    // Drag, X, backdrop and Android back all close the same way; the keyboard goes with the sheet.
+    if (Keyboard.isVisible()) Keyboard.dismiss();
     const finish = () => { lowered.current = true; setCloseRequest(value => value + 1); onClose(); after?.(); };
     if (reduced) { finish(); return; }
     Animated.timing(progress, { toValue: 0, duration: MOTION.sheetClose, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => { if (finished) finish(); });
@@ -93,11 +163,17 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
     });
   });
   const fixed = layout === 'fixed';
-  const maximumHeight = sheetMaximumHeight(height, insets.top);
+  const container = frameHeight || height;
+  const overlap = keyboardOverlap(container, keyboardTop);
+  const sizes = sheetHeights({ container, overlap, topInset: insets.top, fixedHeight: fixed ? fixedHeight : stableHeight ?? null, maximum: sheetMaximumHeight });
+  const scrollRef = useRef<ScrollRef>(null);
   const light = colors.light;
-  const header = <View {...pan.panHandlers} style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: fixed ? 6 : 8, gap: 4 }}>
-    {/* Handle: the visible bar stays 40×4; its touch area spans the header width and ~22 px tall. */}
-    <View accessible={false} style={{ alignSelf: 'stretch', height: 22, alignItems: 'center', justifyContent: 'center' }}>
+  // `collapsable={false}`: both views are layout-only, so React Native would flatten them away. A touch
+  // beside the thin bar then hit the sheet container — the header's parent — and the drag never started:
+  // the handle looked decorative. Keeping them as real views makes the whole zone grab the sheet.
+  const header = <View {...pan.panHandlers} collapsable={false} style={{ paddingHorizontal: 20, paddingTop: 0, paddingBottom: fixed ? 6 : 8, gap: 2 }}>
+    {/* Handle: the visible bar stays 40×4; its touch area spans the header width and 28 px tall. */}
+    <View accessible={false} collapsable={false} style={{ alignSelf: 'stretch', height: 28, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.line3, opacity: 0.55 }}/>
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -110,21 +186,29 @@ export function BottomSheet({ visible, title, onClose, children, layout = 'scrol
   </View>;
   if (!mounted && !visible) return null;
   return <Modal visible transparent animationType="none" onRequestClose={() => close()} statusBarTranslucent navigationBarTranslucent={fixed}>
-    <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: overlap }} onLayout={event => { const next = event.nativeEvent.layout.height; if (Math.abs(next - frameHeight) > 0.5) setFrameHeight(next); }}>
       <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: colors.accentInk, opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, .42] }) }}/>
       <Pressable accessibilityRole="button" accessibilityLabel={localize('Cancel', language)} onPress={() => close()} style={{ flex: 1, minHeight: 0 }}/>
-      <Animated.View pointerEvents={closing ? 'none' : 'auto'} style={{ ...(fixed ? { height: fixedHeight } : stableHeight ? { height: stableHeight } : {}), maxHeight: fixed ? maximumHeight : Math.min(height * 0.88, maximumHeight), width: '100%', maxWidth: 620, alignSelf: 'center', backgroundColor: light ? colors.bg : colors.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', transform: [{ translateY: Animated.add(progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }] }}>
+      <Animated.View pointerEvents={closing ? 'none' : 'auto'} style={{ ...(sizes.height !== null ? { height: sizes.height } : {}), maxHeight: sizes.maxHeight, width: '100%', maxWidth: 620, alignSelf: 'center', backgroundColor: light ? colors.bg : colors.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', transform: [{ translateY: Animated.add(progress.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }] }}>
         <View style={{ flexShrink: 1, ...(fixed || stableHeight ? { flex: 1 } : {}), direction: language === 'ar' ? 'rtl' : 'ltr' }}>
           {header}
+          <SheetKeyboardContext.Provider value={keyboardRequest}>
           {/* `close` is only invoked from presses and gestures, never during render. */}
           {/* eslint-disable-next-line react-hooks/refs */}
           {fixed ? <View style={{ flex: 1 }}>{children(close)}</View>
-            : <ScrollView style={stableHeight ? { flex: 1 } : { flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: Math.max(24, insets.bottom + 12), gap: 12 }}>
+            : <ScrollReveal scrollRef={scrollRef}><ScrollView ref={scrollRef} style={stableHeight ? { flex: 1 } : { flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: Math.max(24, insets.bottom + 12), gap: 12 }}>
               {/* eslint-disable-next-line react-hooks/refs */}
               {children(close)}
-            </ScrollView>}
+            </ScrollView></ScrollReveal>}
+          </SheetKeyboardContext.Provider>
         </View>
       </Animated.View>
-    </KeyboardAvoidingView>
+    </View>
   </Modal>;
+}
+
+/** Scroll layout: the sheet's own scroll view reveals the focused input like fixed-layout children do. */
+function ScrollReveal({ scrollRef, children }: { scrollRef: RefObject<ScrollRef | null>; children: React.ReactNode }) {
+  useSheetInputReveal(scrollRef);
+  return <>{children}</>;
 }

@@ -14,17 +14,19 @@ import { useApp } from '../../state/app';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
 import { Page, message } from '../../ui/components';
-import { fonts, spacing, type Palette } from '../../ui/theme';
+import { fonts, spacing } from '../../ui/theme';
 import { gymOverridesPreferenceKey, gymPlanHistoryPreferenceKey, gymSchedulePreferenceKey, parseGymOverrides, parseGymPlanHistory, parseGymSchedule, type GymDayOverride, type GymDayPlan, type GymPlanEra } from '../../core/gymSchedule';
 import { workoutCalendarData } from '../../core/workoutCalendar';
 import { dailyProgressPercent } from '../../core/voltGeometry';
 import { foodEntries, nutritionTarget, type FoodEntry, type NutritionTarget } from '../../data/nutrition';
-import { sumNutrients, type Meal, type Nutrients } from '../../core/nutrition';
+import { sumNutrients, type Nutrients } from '../../core/nutrition';
 import { MotionPressable, TapPressable as Pressable } from '../../ui/MotionPressable';
 import { CubyMark } from '../../ui/CubyMark';
+import { CalorieSummaryBlock } from '../../ui/CalorieSummary';
 import { HeroNumber, MiniBar, RoundedSquareProgress, SectionLink, SquareRings, VCard, VChip, cardShadow, useEntering, usePalette, type VoltIcon } from '../../ui/voltKit';
 import { candyStyle } from '../../ui/LotusArt';
-import { LoadError, SkeletonBlock, SkeletonCard, SkeletonScreen, SkeletonText } from '../../ui/Skeleton';
+import { LoadError } from '../../ui/Skeleton';
+import { TabSkeleton } from '../../ui/TabSkeletons';
 import type { OpenWorkout } from '../../data/db';
 import { performanceDiagnosticsEnabled } from '../../core/perf';
 import { calendarAccess, canSeeDay } from '../../core/calendarAccess';
@@ -54,8 +56,6 @@ export const HOME_SECTION_GAP = spacing.md + 2;
 const HABIT_PREVIEW_LIMIT = 3;
 
 const localeFor = (language: string) => language === 'fr' ? 'fr-FR' : language === 'ar' ? 'ar-u-nu-arab' : 'en-US';
-const mealTitle: Record<Meal, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snacks: 'Snacks' };
-const mealColor = (p: Readonly<Palette>, meal: Meal) => meal === 'breakfast' ? p.mealBreakfast : meal === 'lunch' ? p.mealLunch : meal === 'dinner' ? p.mealDinner : p.mealSnacks;
 
 export default function Home() {
   const { profile, language, changed } = useApp();
@@ -282,6 +282,8 @@ export default function Home() {
   const stackDuo = width < 340 || fontScale > 1.3;
   const forward: VoltIcon = language === 'ar' ? 'chevron-back' : 'chevron-forward';
 
+  // First visit: the tab cover's full placeholder, greeting included, until the initial local reads finish.
+  if (homeStatus === 'loading') return <Page title=""><TabSkeleton route="index"/></Page>;
   return <Page title="">
     {/* .top8 — logo, greeting, date and utility actions */}
     <View style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -300,7 +302,6 @@ export default function Home() {
 
     <View style={{ gap: HOME_SECTION_GAP, marginTop: 2 }}>
     {homeStatus === 'error' && <LoadError text="Could not load today's progress." onRetry={retryHome}/>}
-    {homeStatus === 'loading' && <HomeSkeleton stackDuo={stackDuo}/>}
     {homeStatus === 'ready' && <>
     {/* This week — overall progress per day and the latest weigh-in */}
     <Animated.View entering={cardEntering}>
@@ -428,7 +429,9 @@ function WeekDay({ day, size, today, selected, locale, language, onSelect }: { d
   const isToday = day.day === today;
   const selectable = homeDaySelectable(day.day, today);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'narrow' }).format(fromDay(day.day));
-  const stroke = isToday ? (p.style === 'volt' && p.light ? p.brightButtonBorder : p.lime) : p.light ? p.text : p.accent;
+  // Volt Light: every square fills in the Daily progress bar's dark blue (`accent`); lime read poorly on the
+  // light card. Today stays distinct through its label. Other themes keep their colours.
+  const stroke = p.style === 'volt' && p.light ? p.accent : isToday ? p.lime : p.light ? p.text : p.accent;
   const track = p.light ? p.border : p.borderStrong;
   const state = day.value !== null ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(day.value * 100)}% ${localize('overall progress', language)}`
     : localize(day.future ? 'upcoming' : day.locked ? 'Cubyfit Pro' : 'no record', language);
@@ -536,47 +539,14 @@ function NutritionCard({ summary, language }: { summary: ReturnType<typeof calor
   const target = summary?.target ?? null;
   const consumed = Math.round(summary?.consumed ?? 0);
   const headline = summary?.headline;
-  const over = !!headline?.over;
-  // When over the target the bar is scaled to what was eaten, and a marker shows where the target sits.
-  const targetMark = target && over && consumed > 0 ? Math.min(1, target / consumed) : null;
   const label = `${localize('Nutrition', language)}: ${headline ? `${formatCount(Math.round(headline.value), language)} ${localize(headline.label, language)}` : ''}. ${localize('Eaten', language)} ${formatCount(consumed, language)}${target ? `, ${localize('Target', language)} ${formatCount(target, language)}` : ''}. ${localize('Open Nutrition', language)}`;
   return <VCard onPress={() => router.push('/(tabs)/nutrition')} accessibilityLabel={label}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
       <Ionicons name="restaurant-outline" size={20} color={p.text}/>
       <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 19, letterSpacing: -0.3 }}>Nutrition</Text>
     </View>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: 12, rowGap: 8, marginTop: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', flexShrink: 1, gap: 6 }}>
-        <Text style={{ color: over ? p.danger : p.text, fontFamily: fonts.displayHeavy, fontSize: 40, letterSpacing: -1.6, includeFontPadding: false }}>{headline ? formatCount(Math.round(headline.value), language) : '—'}</Text>
-        <Text style={{ color: p.muted, fontFamily: fonts.bold, fontSize: 13.5 }}>{headline?.label ?? 'kcal left'}</Text>
-      </View>
-      <View style={{ flexDirection: 'row', gap: 18 }}>
-        <Stat label="Eaten" value={formatCount(consumed, language)}/>
-        <Stat label="Target" value={target ? formatCount(target, language) : '—'}/>
-      </View>
-    </View>
-    {target ? <View style={{ marginTop: 14 }}>
-      <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ height: 14, borderRadius: 7, overflow: 'hidden', flexDirection: 'row', backgroundColor: p.light ? p.soft1 : p.qTrack }}>
-        {summary!.segments.filter(segment => segment.share > 0).map(segment => <View key={segment.meal} style={{ width: `${Math.min(100, segment.share * 100)}%`, backgroundColor: mealColor(p, segment.meal), borderEndWidth: 2, borderColor: p.c8 }}/>)}
-        {targetMark !== null && <View style={{ position: 'absolute', top: 0, bottom: 0, start: `${targetMark * 100}%`, width: 2, marginStart: -1, backgroundColor: p.text }}/>}
-      </View>
-    </View> : <Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5, marginTop: 10 }}>Set a calorie target on the Nutrition tab</Text>}
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, marginTop: 12 }}>
-      {(summary?.segments ?? []).map(segment => <View key={segment.meal} style={{ width: '50%', flexDirection: 'row', alignItems: 'center', gap: 8, paddingEnd: 8 }}>
-        <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: mealColor(p, segment.meal) }}/>
-        <Text numberOfLines={1} style={{ flexShrink: 1, color: p.muted, fontFamily: fonts.semibold, fontSize: 13.5 }}>{mealTitle[segment.meal]}</Text>
-        <Text style={{ color: p.text, fontFamily: fonts.bold, fontSize: 13.5 }}>{segment.kcal > 0 ? formatCount(Math.round(segment.kcal), language) : '—'}</Text>
-      </View>)}
-    </View>
+    <CalorieSummaryBlock summary={summary} language={language} missingTarget={<Text style={{ color: p.accent, fontFamily: fonts.bold, fontSize: 12.5, marginTop: 10 }}>Set a calorie target on the Nutrition tab</Text>}/>
   </VCard>;
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  const p = usePalette();
-  return <View style={{ alignItems: 'flex-end' }}>
-    <Text style={{ color: p.muted, fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.6, textTransform: 'uppercase' }}>{label}</Text>
-    <Text style={{ color: p.text, fontFamily: fonts.displayHeavy, fontSize: 19 }}>{value}</Text>
-  </View>;
 }
 
 /**
@@ -643,33 +613,3 @@ function OverallDayCard({ day, today, locale, value, language }: { day: string; 
 }
 
 /** Placeholder in the new order: week card (pill, number, seven squares), daily card, workout/habits duo, nutrition. */
-function HomeSkeleton({ stackDuo }: { stackDuo: boolean }) {
-  return <SkeletonScreen label="Loading today's progress">
-    <View style={{ gap: HOME_SECTION_GAP }}>
-      <SkeletonCard>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><SkeletonText size={20} width={112}/><SkeletonBlock width={116} height={38} radius={18}/></View>
-        <SkeletonBlock width={92} height={40} radius={12}/>
-        <SkeletonBlock width="52%" height={11} radius={6}/>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>{Array.from({ length: 7 }, (_, index) => <SkeletonBlock key={index} width={36} height={36} radius={11}/>)}</View>
-      </SkeletonCard>
-      <SkeletonCard>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><SkeletonText size={17} width={124}/><SkeletonBlock width={110} height={28} radius={14}/></View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <View style={{ flex: 1, gap: 10 }}><SkeletonBlock width={110} height={40} radius={12}/><SkeletonBlock height={8} radius={4}/></View>
-          <SkeletonBlock width={88} height={88} radius={26}/>
-        </View>
-      </SkeletonCard>
-      <View style={{ flexDirection: stackDuo ? 'column' : 'row', gap: HOME_SECTION_GAP - 2 }}>
-        {[0, 1].map(card => <SkeletonCard key={card} style={{ flex: 1, minHeight: 148, padding: 16 }}>
-          <SkeletonBlock width="50%" height={13} radius={7}/>
-          <View style={{ marginTop: 'auto', gap: 7 }}><SkeletonBlock width="70%" height={18} radius={8}/><SkeletonBlock width="80%" height={10} radius={5}/></View>
-        </SkeletonCard>)}
-      </View>
-      <SkeletonCard>
-        <SkeletonText size={19} width={110}/>
-        <SkeletonBlock width="48%" height={36} radius={10}/>
-        <SkeletonBlock height={14} radius={7}/>
-      </SkeletonCard>
-    </View>
-  </SkeletonScreen>;
-}

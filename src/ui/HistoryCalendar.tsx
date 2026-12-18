@@ -259,7 +259,7 @@ export function UpgradePrompt({ reason, checking, onUpgrade, onDismiss }: { reas
       <Text style={{ color: light ? 'rgba(255,255,255,0.82)' : p.muted, fontFamily: fonts.medium, fontSize: 13.5, lineHeight: 19 }}>{body}</Text>
       {checking && <Text style={{ color: light ? 'rgba(255,255,255,0.7)' : p.muted, fontFamily: fonts.medium, fontSize: 12 }}>Checking your Cubyfit Pro status…</Text>}
     </View>
-    <Pressable accessibilityRole="button" onPress={onUpgrade} style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: light ? brand.orchid : p.lime }}>
+    <Pressable accessibilityRole="button" onPress={onUpgrade} style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: light ? brand.orchid : p.lime, borderWidth: 1, borderColor: p.brightButtonBorder }}>
       <Text style={{ color: brand.ink, fontFamily: fonts.bold, fontSize: 15 }}>See Cubyfit Pro</Text>
     </Pressable>
     <Pressable accessibilityRole="button" onPress={onDismiss} style={{ minHeight: 36, alignItems: 'center', justifyContent: 'center' }}>

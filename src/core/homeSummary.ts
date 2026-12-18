@@ -14,7 +14,8 @@ import { scheduled } from './logic';
 import { dailyWeights } from './weightChart';
 import { weightGoal } from './weightPolicy';
 import { workoutDayStatus, type WorkoutCalendarData, type WorkoutDayKind } from './workoutCalendar';
-import { calorieHeadline, sumNutrients, type Meal, type Nutrients } from './nutrition';
+import { calorieHeadline, sumNutrients, type CalorieDisplay, type Meal, type Nutrients } from './nutrition';
+import { MEAL_ORDER } from './nutritionDashboard';
 import type { Habit, HabitCompletion, HabitProgress, Language, WeightEntry, Workout } from './types';
 import type { OverallRange } from '../data/overallProgress';
 
@@ -120,17 +121,22 @@ export type CalorieSummary = {
   segments: { meal: Meal; kcal: number; share: number }[];
 };
 
-/** Home legend order (reference): Breakfast, Lunch, Snacks, Dinner. */
-export const HOME_MEAL_ORDER: readonly Meal[] = ['breakfast', 'lunch', 'snacks', 'dinner'];
+/** Home legend order (reference): Breakfast, Lunch, Snacks, Dinner — the same order Nutrition uses. */
+export const HOME_MEAL_ORDER: readonly Meal[] = MEAL_ORDER;
 
-export function calorieSummary(entries: readonly (Nutrients & { meal: Meal })[], target: number | null): CalorieSummary {
+/**
+ * Calorie headline and meal segments, shared by Home and Nutrition (one implementation). `mode` is the
+ * Nutrition "calorie summary shows" preference; Home always shows calories left.
+ */
+export function calorieSummary(entries: readonly (Nutrients & { meal: Meal })[], target: number | null, mode: CalorieDisplay = 'remaining'): CalorieSummary {
+  const goal = target !== null && Number.isFinite(target) && target > 0 ? target : null;
   const consumed = sumNutrients([...entries]).kcal;
-  const scale = Math.max(target && target > 0 ? target : 0, consumed);
+  const scale = Math.max(goal ?? 0, consumed);
   const kcalOf = (meal: Meal) => sumNutrients(entries.filter(entry => entry.meal === meal)).kcal;
   return {
     consumed,
-    target,
-    headline: calorieHeadline(consumed, target, 'remaining'),
+    target: goal,
+    headline: calorieHeadline(consumed, goal, mode),
     segments: HOME_MEAL_ORDER.map(meal => { const kcal = kcalOf(meal); return { meal, kcal, share: scale > 0 ? kcal / scale : 0 }; }),
   };
 }

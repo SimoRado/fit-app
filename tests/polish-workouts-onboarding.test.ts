@@ -77,7 +77,7 @@ describe('workouts and loading polish', () => {
   it('opens the exercise picker at a stable height in both editors', () => {
     expect(read('src/app/routine-form.tsx')).toContain('<BottomSheet stableHeight="88%"');
     expect(read('src/app/workout-form.tsx')).toContain('<BottomSheet stableHeight="88%"');
-    expect(read('src/ui/BottomSheet.tsx')).toContain('stableHeight ? { height: stableHeight }');
+    expect(read('src/ui/BottomSheet.tsx')).toContain('fixedHeight: fixed ? fixedHeight : stableHeight ?? null');
   });
   it('shows row skeletons instead of spinners while catalogs load', () => {
     expect(read('src/ui/ExerciseBrowser.tsx')).toContain('<ExerciseResultsSkeleton/>');

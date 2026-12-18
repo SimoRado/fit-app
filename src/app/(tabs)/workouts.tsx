@@ -16,7 +16,8 @@ import { repo } from '../../data/db';
 import { useApp } from '../../state/app';
 import { useScreenRevision } from '../../state/useScreenRevision';
 import { useLoadState } from '../../state/useLoadState';
-import { LoadError, SkeletonBlock, SkeletonCard, SkeletonScreen } from '../../ui/Skeleton';
+import { LoadError } from '../../ui/Skeleton';
+import { TabSkeleton } from '../../ui/TabSkeletons';
 import { Button, Page, message, confirm } from '../../ui/components';
 import { fonts, brand } from '../../ui/theme';
 import { WorkoutInProgressCard } from '../../ui/WorkoutInProgressCard';
@@ -49,19 +50,6 @@ function workoutCell(status: WorkoutDay, today: string, locale: string): Calenda
 const workoutMini = (status: WorkoutDay): MiniCell => status.kind === 'done' ? { shade: 3 } : status.kind === 'rest' ? { shade: 1 } : { shade: null, dot: status.kind === 'planned' };
 
 /** Placeholder for compact routines, actions and history. */
-function TrainSkeleton() {
-  return <SkeletonScreen label="Loading your training">
-    <SkeletonBlock width={112} height={15} radius={8} style={{ marginTop: 6 }}/>
-    <View style={{ gap: 8 }}>{[0, 1, 2].map(index => <SkeletonCard key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, minHeight: 64 }}>
-      <SkeletonBlock width={40} height={40} radius={13}/>
-      <View style={{ flex: 1, gap: 7 }}><SkeletonBlock width="48%" height={13} radius={6}/><SkeletonBlock width="70%" height={10} radius={5}/></View>
-      <SkeletonBlock width={34} height={34} radius={17}/><SkeletonBlock width={44} height={44} radius={22}/>
-    </SkeletonCard>)}</View>
-    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}><SkeletonBlock width={undefined} height={50} radius={25} style={{ flex: 1 }}/><SkeletonBlock width={undefined} height={50} radius={25} style={{ flex: 1 }}/></View>
-    <SkeletonBlock width={80} height={15} radius={8} style={{ marginTop: 6 }}/>
-    <View style={{ flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map(index => <SkeletonBlock key={index} width={undefined} height={64} radius={18} style={{ flex: 1 }}/>)}</View>
-  </SkeletonScreen>;
-}
 
 /** Train: compact routine list, weekly plan, history and workout actions. */
 export default function Workouts() {
@@ -200,9 +188,9 @@ export default function Workouts() {
     return saveSchedule({ plan, overrides: setGymOverride(overrides, day, null), rest: { day, on: false } });
   }
 
+  if (load.status === 'loading') return <Page title=""><TabSkeleton route="workouts"/></Page>;
   return <Page title="Train" eyebrow={loaded ? `${stats.week} session${stats.week === 1 ? '' : 's'} this week` : ''} headerAction={<><CalendarButtons onYear={openYear} onMonth={openMonth} yearLocked={!access.canOpenYear}/><CircleButton icon="add" tone="accent" label="Create routine" onPress={() => router.push('/routine-form')}/></>}>
     {load.status === 'error' && <LoadError text="Could not load your training data." onRetry={load.retry}/>}
-    {load.status === 'loading' && <TrainSkeleton/>}
     {loaded && <>
     {/* Today's plan (`.nx` style): start the scheduled routine in one tap. */}
     {!openWorkout && (todayRoutine ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 12, paddingRight: 10, borderRadius: 22, backgroundColor: p.c8, borderWidth: 1, borderColor: p.c8Line }}>

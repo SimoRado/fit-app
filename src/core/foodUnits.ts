@@ -60,8 +60,13 @@ export function convertVolumeQuantity(amount: number, from: FoodUnit, to: FoodUn
   if (!Number.isFinite(amount) || amount <= 0 || !first || !second) throw Error('These units cannot be converted without a measured serving.');
   return amount * first / second;
 }
+const arabicDigits = /[٠-٩۰-۹]/g;
+/** Arabic-Indic / Persian digits → ASCII, Arabic decimal separator (٫) or comma → dot, spaces removed. */
+export function normalizeDecimalText(text: string) {
+  return text.replace(arabicDigits, digit => String(digit.charCodeAt(0) & 0xf)).replace(/[٫,]/g, '.').replace(/[\s  ]/g, '');
+}
 export function parseQuantity(value: string) {
-  const normalized = value.trim().replace(',', '.');
+  const normalized = normalizeDecimalText(value);
   if (!/^\d+(?:\.\d{1,6})?$/.test(normalized)) throw Error('Enter a valid quantity.');
   const amount = Number(normalized);
   if (!Number.isFinite(amount) || amount <= 0) throw Error('Quantity must be above zero.');

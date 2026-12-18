@@ -38,7 +38,8 @@ describe('screen loading states', () => {
       const screen = source(`src/app/(tabs)/${tab}.tsx`);
       expect(screen, tab).toMatch(/useLoadState\(('\w+')?\)/);
       expect(screen, tab).toContain('<LoadError');
-      expect(screen, tab).toContain('<SkeletonScreen');
+      // One shared full-page skeleton (also drawn by the tab cover), header included.
+      expect(screen, tab).toContain(`<TabSkeleton route="${tab}"/>`);
       // Reload effects re-run on retry and ignore results from superseded reads.
       expect(screen, tab).toMatch(/if \((active|current) && !(fail|dataFailed|nutritionFailed|historyFailed)\(\)\) message\(error\)/);
     }
@@ -48,7 +49,7 @@ describe('screen loading states', () => {
   it('shows empty states and counts only after the first read has completed', () => {
     const train = source('src/app/(tabs)/workouts.tsx');
     expect(train).toContain("eyebrow={loaded ? `${stats.week} session");
-    expect(train).toContain("{load.status === 'loading' && <TrainSkeleton");
+    expect(train).toContain(`if (load.status === 'loading') return <Page title=""><TabSkeleton route="workouts"/></Page>;`);
     expect(train).toContain('{loaded && <>');
     const home = source('src/app/(tabs)/index.tsx');
     expect(home).toContain("{homeStatus === 'ready' && <>");

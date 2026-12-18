@@ -124,6 +124,24 @@ export async function saveCustomFood(input: { name: string; nutrients: Nutrients
   });
   return foodId;
 }
+function parseSavedUnit(value: string): SavedFoodUnit | null {
+  try {
+    const parsed = JSON.parse(value) as SavedFoodUnit;
+    return parsed && typeof parsed.unit === 'string' && Number.isFinite(parsed.quantity) && parsed.quantity > 0 ? parsed : null;
+  } catch { return null; }
+}
+/** Units the listed entries were logged with (one read; entries without a saved unit are absent). */
+export async function foodEntryUnits(entryIds: readonly string[]): Promise<Map<string, SavedFoodUnit>> {
+  const units = new Map<string, SavedFoodUnit>();
+  if (!entryIds.length) return units;
+  const d = await db();
+  for (let start = 0; start < entryIds.length; start += 400) {
+    const chunk = entryIds.slice(start, start + 400);
+    const rows = await d.getAllAsync<{ key: string; value: string }>(`SELECT key, value FROM preferences WHERE key IN (${chunk.map(() => '?').join(',')})`, ...chunk.map(id => `food-unit:${id}`));
+    for (const row of rows) { const unit = parseSavedUnit(row.value); if (unit) units.set(row.key.slice('food-unit:'.length), unit); }
+  }
+  return units;
+}
 export async function foodEntryUnit(entryId: string): Promise<SavedFoodUnit | null> {
   const id = await owner();
   const d = await db();
